@@ -111,3 +111,24 @@ export async function insertReport(report) {
     )
   `;
 }
+
+export async function deleteMember(memberId) {
+  const sql = getSql();
+  await sql`delete from members where id = ${memberId} and role = ${"member"}`;
+}
+
+export async function deleteTeam(teamId) {
+  const sql = getSql();
+  await sql`delete from members where team_id = ${teamId} and role = ${"member"}`;
+  await sql`delete from teams where id = ${teamId}`;
+}
+
+export async function deleteCompany(companyId) {
+  const sql = getSql();
+  await sql`
+    delete from members
+    where role = ${"member"}
+      and team_id in (select id from teams where company_id = ${companyId})
+  `;
+  await sql`delete from companies where id = ${companyId}`;
+}

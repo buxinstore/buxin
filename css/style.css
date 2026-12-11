@@ -569,6 +569,38 @@ textarea {
   cursor: pointer;
 }
 
+.org-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.org-row .nav-card {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 6px 4px;
+}
+
+.danger-btn {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  border-radius: 10px;
+  min-height: 36px;
+  padding: 8px 10px;
+  font: 700 12px 'DM Sans', sans-serif;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.member-card .danger-btn {
+  margin-left: auto;
+}
+
 .nav-card {
   width: 100%;
   display: flex;

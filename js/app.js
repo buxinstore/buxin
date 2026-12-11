@@ -1,4 +1,13 @@
-import { fetchAllData, insertCompany, insertTeam, insertMember, insertReport } from "./db.js";
+import {
+  fetchAllData,
+  insertCompany,
+  insertTeam,
+  insertMember,
+  insertReport,
+  deleteCompany,
+  deleteTeam,
+  deleteMember
+} from "./db.js";
 
 const SESSION_KEY = "teambuxin_session_v1";
 const ADMIN_FALLBACK = { id: "admin", name: "Administrator", phone: "0000", role: "admin", addedAt: new Date().toISOString() };
@@ -317,9 +326,11 @@ function renderOrg() {
     const rows = state.companies;
     list.innerHTML = rows.map(c => {
       const teamCount = teamsForCompany(c.id).length;
-      return '<button type="button" class="item-card nav-card" data-open-company="' + esc(c.id) + '">' +
+      return '<div class="item-card org-row">' +
+        '<button type="button" class="nav-card" data-open-company="' + esc(c.id) + '">' +
         '<div class="nav-card-main"><b>' + esc(c.name) + "</b><small>" + teamCount + " team" + (teamCount === 1 ? "" : "s") +
-        '</small></div><span class="chevron">›</span></button>';
+        '</small></div><span class="chevron">›</span></button>' +
+        '<button type="button" class="danger-btn" data-delete-company="' + esc(c.id) + '" aria-label="Delete company">Delete</button></div>';
     }).join("");
     empty.classList.toggle("hidden", rows.length > 0);
     list.classList.toggle("hidden", !rows.length);
@@ -336,9 +347,11 @@ function renderOrg() {
     const rows = teamsForCompany(selectedCompanyId);
     list.innerHTML = rows.map(t => {
       const memberCount = membersForTeam(t.id).length;
-      return '<button type="button" class="item-card nav-card" data-open-team="' + esc(t.id) + '">' +
+      return '<div class="item-card org-row">' +
+        '<button type="button" class="nav-card" data-open-team="' + esc(t.id) + '">' +
         '<div class="nav-card-main"><b>' + esc(t.name) + "</b><small>" + memberCount + " member" + (memberCount === 1 ? "" : "s") +
-        '</small></div><span class="chevron">›</span></button>';
+        '</small></div><span class="chevron">›</span></button>' +
+        '<button type="button" class="danger-btn" data-delete-team="' + esc(t.id) + '" aria-label="Delete team">Delete</button></div>';
     }).join("");
     empty.classList.toggle("hidden", rows.length > 0);
     list.classList.toggle("hidden", !rows.length);
@@ -357,7 +370,8 @@ function renderOrg() {
     list.innerHTML = rows.map(m =>
       '<div class="item-card member-card"><div class="avatar">' + esc(m.name.slice(0, 1).toUpperCase()) +
       '</div><div class="meta"><b>' + esc(m.name) + "</b><small>" + esc(m.phone) + " · Added " +
-      fmtDate(String(m.addedAt).slice(0, 10)) + '</small></div><span class="status">Active</span></div>'
+      fmtDate(String(m.addedAt).slice(0, 10)) + '</small></div>' +
+      '<button type="button" class="danger-btn" data-delete-member="' + esc(m.id) + '" aria-label="Delete member">Delete</button></div>'
     ).join("");
     empty.classList.toggle("hidden", rows.length > 0);
     list.classList.toggle("hidden", !rows.length);
@@ -500,9 +514,85 @@ $("orgAddBtn").addEventListener("click", () => {
 
 $("orgBackBtn").addEventListener("click", orgGoBack);
 
-$("orgList").addEventListener("click", e => {
+$("orgList").addEventListener("click", async e => {
+  const deleteCompanyBtn = e.target.closest("[data-delete-company]");
+  const deleteTeamBtn = e.target.closest("[data-delete-team]");
+  const deleteMemberBtn = e.target.closest("[data-delete-member]");
   const companyBtn = e.target.closest("[data-open-company]");
   const teamBtn = e.target.closest("[data-open-team]");
+
+  if (deleteCompanyBtn) {
+    e.preventDefault();
+    const id = deleteCompanyBtn.dataset.deleteCompany;
+    const company = getCompany(id);
+    if (!company) return;
+    if (!confirm('Delete company "' + company.name + '"? This also deletes its teams and members.')) return;
+    try {
+      await deleteCompany(id);
+      if (selectedCompanyId === id) {
+        selectedCompanyId = null;
+        selectedTeamId = null;
+        orgLevel = "companies";
+      }
+      await refreshFromNeon();
+      refreshLoginOptions();
+      renderOrg();
+      renderStats();
+      refreshEmployeeFilter();
+      toast("Company deleted.");
+    } catch (err) {
+      console.error(err);
+      toast("Could not delete company.");
+    }
+    return;
+  }
+
+  if (deleteTeamBtn) {
+    e.preventDefault();
+    const id = deleteTeamBtn.dataset.deleteTeam;
+    const team = getTeam(id);
+    if (!team) return;
+    if (!confirm('Delete team "' + team.name + '"? This also deletes its members.')) return;
+    try {
+      await deleteTeam(id);
+      if (selectedTeamId === id) {
+        selectedTeamId = null;
+        orgLevel = "teams";
+      }
+      await refreshFromNeon();
+      refreshLoginOptions();
+      renderOrg();
+      renderStats();
+      refreshEmployeeFilter();
+      toast("Team deleted.");
+    } catch (err) {
+      console.error(err);
+      toast("Could not delete team.");
+    }
+    return;
+  }
+
+  if (deleteMemberBtn) {
+    e.preventDefault();
+    const id = deleteMemberBtn.dataset.deleteMember;
+    const member = state.members.find(m => m.id === id);
+    if (!member || member.role === "admin") return;
+    if (!confirm('Delete member "' + member.name + '"?')) return;
+    try {
+      await deleteMember(id);
+      await refreshFromNeon();
+      refreshLoginOptions();
+      renderOrg();
+      renderStats();
+      refreshEmployeeFilter();
+      toast("Member deleted.");
+    } catch (err) {
+      console.error(err);
+      toast("Could not delete member.");
+    }
+    return;
+  }
+
   if (companyBtn) openCompany(companyBtn.dataset.openCompany);
   if (teamBtn) openTeam(teamBtn.dataset.openTeam);
 });
