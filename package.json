@@ -1,0 +1,20 @@
+{
+  "name": "buxin-main",
+  "version": "1.0.0",
+  "description": "A lightweight daily work reporting prototype built with plain HTML, CSS, and JavaScript.",
+  "main": "index.js",
+  "scripts": {
+    "db:setup": "node scripts/setup-db.mjs",
+    "db:role": "node scripts/create-app-role.mjs",
+    "db:fix-rls": "node scripts/fix-rls.mjs",
+    "db:test": "node scripts/test-app-role.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "ws": "^8.23.2"
+  }
+}

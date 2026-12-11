@@ -2,77 +2,181 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101828">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>TeamPulse — Daily Work</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <a class="brand" href="#"><span class="brand-mark">T</span><span>TeamPulse<small>DAILY WORKSPACE</small></span></a>
-      <div class="side-label">WORKSPACE</div>
-      <button class="nav-item active" data-view="home"><span>▦</span> Overview</button>
-      <button class="nav-item" data-view="reports"><span>▤</span> Work reports</button>
-      <button class="nav-item admin-only" data-view="team"><span>♙</span> Team members</button>
-      <div class="sidebar-bottom">
-        <div class="secure-note"><span class="dot"></span><div><b>Demo workspace</b><small>Data saved in this browser</small></div></div>
-        <button id="logoutBtn" class="logout">↪ &nbsp; Sign out</button>
-      </div>
-    </aside>
-    <main class="main">
-      <header class="topbar">
-        <div><div class="eyebrow" id="topEyebrow">TEAM WORKSPACE</div><h1 id="pageTitle">Overview</h1></div>
-        <div class="profile"><div class="avatar" id="profileAvatar">A</div><div><b id="profileName">Administrator</b><small id="profileRole">Admin</small></div></div>
-      </header>
-      <section id="loginView" class="login-wrap">
+  <div class="phone-frame">
+    <div class="app-shell">
+      <section id="loginView" class="login-screen">
+        <div class="login-hero">
+          <div class="brand-mark large">T</div>
+          <h1>TeamPulse</h1>
+          <p>Daily work reporting for your team</p>
+        </div>
         <div class="login-card">
-          <div class="login-icon">✦</div><div class="eyebrow">WELCOME TO YOUR WORKSPACE</div>
-          <h2>Sign in to TeamPulse</h2><p class="muted">Choose your name to access your daily work space.</p>
+          <div class="eyebrow">WELCOME</div>
+          <h2>Sign in</h2>
+          <p class="muted">Choose your name to open your workspace.</p>
           <form id="loginForm">
-            <label for="loginName">Your name</label><select id="loginName" required></select>
-            <label for="loginPhone">Phone number</label><input id="loginPhone" type="tel" placeholder="Enter your registered phone number" required>
+            <label for="loginName">Your name</label>
+            <select id="loginName" required></select>
+            <label for="loginPhone">Phone number</label>
+            <input id="loginPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Registered phone number" required>
             <button class="primary full" type="submit">Continue <span>→</span></button>
           </form>
           <div class="demo-hint">Demo admin: <b>Administrator</b> · Phone: <b>0000</b></div>
         </div>
       </section>
-      <section id="appView" class="hidden">
-        <div id="homeView" class="view">
-          <div class="welcome-row"><div><h2 id="welcomeTitle">Good day</h2><p class="muted" id="welcomeSubtitle">Here is your workspace at a glance.</p></div><div class="today-pill" id="todayLabel"></div></div>
-          <div class="stats-grid" id="statsGrid"></div>
-          <div class="content-grid">
-            <div class="panel" id="workFormPanel">
-              <div class="panel-head"><div><h3>Submit daily work</h3><p class="muted">Record what you worked on today.</p></div><span class="panel-icon">＋</span></div>
-              <form id="workForm">
-                <label for="workTitle">Work title</label><input id="workTitle" maxlength="120" placeholder="e.g. Tested the robotics sensors" required>
-                <label for="workDescription">What did you do?</label><textarea id="workDescription" rows="5" maxlength="3000" placeholder="Describe the work you completed..." required></textarea>
-                <div class="form-row"><div><label for="workDate">Work date</label><input id="workDate" type="date" required></div><div class="submit-wrap"><button class="primary" type="submit">Submit work <span>→</span></button></div></div>
-              </form>
-            </div>
-            <div class="panel recent-panel">
-              <div class="panel-head"><div><h3 id="recentHeading">Today's work</h3><p class="muted">Your latest submissions.</p></div><button class="text-btn" data-goto="reports">View all →</button></div>
-              <div id="recentList" class="report-list"></div>
+
+      <section id="appView" class="app-screen hidden">
+        <header class="app-header">
+          <div class="header-left">
+            <span class="brand-mark">T</span>
+            <div>
+              <div class="eyebrow" id="topEyebrow">TEAM WORKSPACE</div>
+              <h1 id="pageTitle">Overview</h1>
             </div>
           </div>
+          <button type="button" class="profile-btn" id="profileMenuBtn" aria-label="Account menu">
+            <div class="avatar" id="profileAvatar">A</div>
+          </button>
+        </header>
+
+        <div class="profile-sheet hidden" id="profileSheet">
+          <div class="profile-sheet-card">
+            <div class="profile-sheet-head">
+              <div class="avatar lg" id="sheetAvatar">A</div>
+              <div>
+                <b id="profileName">Administrator</b>
+                <small id="profileRole">Admin</small>
+              </div>
+            </div>
+            <button id="logoutBtn" class="logout">Sign out</button>
+          </div>
         </div>
-        <div id="reportsView" class="view hidden">
-          <div class="toolbar"><div><h2>Work reports</h2><p class="muted">Browse submitted daily activities.</p></div><div class="toolbar-actions"><input type="date" id="filterDate" aria-label="Filter by date"><select id="filterEmployee" class="admin-only" aria-label="Filter by employee"></select><button class="outline admin-only" id="exportBtn">↓ Export CSV</button></div></div>
-          <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>TEAM MEMBER</th><th>WORK DATE</th><th>WORK TITLE & DESCRIPTION</th><th>SUBMITTED AT</th></tr></thead><tbody id="reportsTable"></tbody></table></div><div id="emptyReports" class="empty hidden"><div>▤</div><b>No reports found</b><p>Try changing your filters or submit your first work report.</p></div></div>
-        </div>
-        <div id="teamView" class="view hidden">
-          <div class="toolbar"><div><h2>Team members</h2><p class="muted">Add and manage people who can submit daily work.</p></div><button class="primary" id="addMemberBtn">＋ Add member</button></div>
-          <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>TEAM MEMBER</th><th>PHONE NUMBER</th><th>ADDED ON</th><th>STATUS</th></tr></thead><tbody id="teamTable"></tbody></table></div><div id="emptyTeam" class="empty hidden"><div>♙</div><b>No team members yet</b><p>Add your first team member to get started.</p></div></div>
-        </div>
+
+        <main class="app-main">
+          <div id="homeView" class="view">
+            <div class="welcome-block">
+              <div>
+                <h2 id="welcomeTitle">Good day</h2>
+                <p class="muted" id="welcomeSubtitle">Here is your workspace at a glance.</p>
+              </div>
+              <div class="today-pill" id="todayLabel"></div>
+            </div>
+            <div class="stats-row" id="statsGrid"></div>
+            <div class="stack">
+              <div class="panel" id="workFormPanel">
+                <div class="panel-head">
+                  <div>
+                    <h3>Submit daily work</h3>
+                    <p class="muted">Record what you worked on today.</p>
+                  </div>
+                  <span class="panel-icon">＋</span>
+                </div>
+                <form id="workForm">
+                  <label for="workTitle">Work title</label>
+                  <input id="workTitle" maxlength="120" placeholder="e.g. Tested the robotics sensors" required>
+                  <label for="workDescription">What did you do?</label>
+                  <textarea id="workDescription" rows="4" maxlength="3000" placeholder="Describe the work you completed..." required></textarea>
+                  <label for="workDate">Work date</label>
+                  <input id="workDate" type="date" required>
+                  <button class="primary full" type="submit">Submit work <span>→</span></button>
+                </form>
+              </div>
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <h3 id="recentHeading">Today's work</h3>
+                    <p class="muted">Your latest submissions.</p>
+                  </div>
+                  <button class="text-btn" data-goto="reports">View all →</button>
+                </div>
+                <div id="recentList" class="card-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="reportsView" class="view hidden">
+            <div class="section-intro">
+              <h2>Work reports</h2>
+              <p class="muted">Browse submitted daily activities.</p>
+            </div>
+            <div class="filters">
+              <input type="date" id="filterDate" aria-label="Filter by date">
+              <select id="filterEmployee" class="admin-only" aria-label="Filter by employee"></select>
+              <button class="outline admin-only" id="exportBtn">↓ Export CSV</button>
+            </div>
+            <div id="reportsList" class="card-list"></div>
+            <div id="emptyReports" class="empty hidden">
+              <div>▤</div>
+              <b>No reports found</b>
+              <p>Try changing your filters or submit your first work report.</p>
+            </div>
+          </div>
+
+          <div id="teamView" class="view hidden">
+            <div class="section-intro with-action">
+              <div>
+                <h2>Team members</h2>
+                <p class="muted">People who can submit daily work.</p>
+              </div>
+              <button class="primary compact" id="addMemberBtn">＋ Add</button>
+            </div>
+            <div id="teamList" class="card-list"></div>
+            <div id="emptyTeam" class="empty hidden">
+              <div>♙</div>
+              <b>No team members yet</b>
+              <p>Add your first team member to get started.</p>
+            </div>
+          </div>
+        </main>
+
+        <nav class="bottom-nav" aria-label="Main">
+          <button class="nav-item active" data-view="home" type="button">
+            <span class="nav-ico" aria-hidden="true">▦</span>
+            <span class="nav-label">Home</span>
+          </button>
+          <button class="nav-item" data-view="reports" type="button">
+            <span class="nav-ico" aria-hidden="true">▤</span>
+            <span class="nav-label">Reports</span>
+          </button>
+          <button class="nav-item admin-only" data-view="team" type="button">
+            <span class="nav-ico" aria-hidden="true">♙</span>
+            <span class="nav-label">Team</span>
+          </button>
+        </nav>
       </section>
-      <footer>TeamPulse <span>·</span> Simple daily work reporting</footer>
-    </main>
+    </div>
   </div>
-  <div class="modal-backdrop hidden" id="memberModal"><div class="modal">
-    <button class="modal-close" id="closeModal" aria-label="Close">×</button><div class="eyebrow">TEAM MANAGEMENT</div><h2>Add team member</h2><p class="muted">Create a profile for a new team member.</p>
-    <form id="memberForm"><label for="memberName">Full name</label><input id="memberName" required maxlength="100" placeholder="Enter team member's name"><label for="memberPhone">Phone number</label><input id="memberPhone" required type="tel" placeholder="Enter phone number"><div class="modal-actions"><button type="button" class="outline" id="cancelModal">Cancel</button><button class="primary" type="submit">Add member</button></div></form>
-  </div></div>
+
+  <div class="modal-backdrop hidden" id="memberModal">
+    <div class="modal">
+      <button class="modal-close" id="closeModal" aria-label="Close">×</button>
+      <div class="eyebrow">TEAM MANAGEMENT</div>
+      <h2>Add team member</h2>
+      <p class="muted">Create a profile for a new team member.</p>
+      <form id="memberForm">
+        <label for="memberName">Full name</label>
+        <input id="memberName" required maxlength="100" placeholder="Enter team member's name">
+        <label for="memberPhone">Phone number</label>
+        <input id="memberPhone" required type="tel" inputmode="tel" placeholder="Enter phone number">
+        <div class="modal-actions">
+          <button type="button" class="outline" id="cancelModal">Cancel</button>
+          <button class="primary" type="submit">Add member</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status"></div>
-  <script src="js/app.js"></script>
+  <script src="js/config.js"></script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

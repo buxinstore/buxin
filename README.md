@@ -18,10 +18,27 @@ Open `index.html` in a modern browser. No build step or dependencies are require
 - Reports can be filtered by date and, for administrators, by team member.
 - Administrators can export reports as CSV, which opens in Excel.
 
-## Important prototype limitation
-This version stores data in the browser's `localStorage`. Data is not shared between devices or browsers and can be cleared by the browser. Phone-number-only login is not secure authentication.
+## Neon persistence
+Members and work reports are stored in **Neon Postgres**.
 
-**Do not use this prototype for real employee records yet.** A production deployment needs a secure backend/API, real authentication, and a Neon PostgreSQL database. Never put Neon database credentials in frontend JavaScript or a public GitHub repository.
+- Tables: `members`, `reports`
+- Frontend uses a restricted DB role via `js/config.js` (created by `npm run db:role`)
+- Owner `DATABASE_URL` stays in local `.env` only (gitignored)
+
+### One-time local setup
+```bash
+npm install
+# put owner DATABASE_URL in .env
+npm run db:setup
+npm run db:role
+npm run db:fix-rls
+npm run db:test
+```
+
+Then open `index.html` (or GitHub Pages). Demo admin: **Administrator** / **0000**.
+
+### Security note
+This static GitHub Pages demo talks to Neon from the browser, so the restricted app role in `js/config.js` is visible to anyone who opens the site. Fine for a private team demo only. Phone login is not real authentication. For production, use Neon Data API + real auth (or a small backend) and rotate any credentials that were shared publicly.
 
 ## GitHub Pages
-The repository can host this static demo through GitHub Pages. GitHub Pages only serves the frontend; it does not run a backend or connect directly to Neon securely.
+Push the site (including `js/config.js`) and enable Pages. Reports stay in Neon when you come back on any device.
