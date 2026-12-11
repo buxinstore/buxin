@@ -20,7 +20,7 @@
         <div class="login-hero">
           <img class="brand-logo large" src="assets/logo.png" alt="TeamBuXin">
           <h1>TeamBuXin</h1>
-          <p>Daily work reporting for your team</p>
+          <p>Daily work reporting for your company</p>
         </div>
         <div class="login-card">
           <div class="eyebrow">WELCOME</div>
@@ -123,19 +123,20 @@
             </div>
           </div>
 
-          <div id="teamView" class="view hidden">
+          <div id="companyView" class="view hidden">
             <div class="section-intro with-action">
               <div>
-                <h2>Team members</h2>
-                <p class="muted">People who can submit daily work.</p>
+                <button type="button" class="back-btn hidden" id="orgBackBtn">← Back</button>
+                <h2 id="orgTitle">Companies</h2>
+                <p class="muted" id="orgSubtitle">Add a company, then create teams inside it.</p>
               </div>
-              <button class="primary compact" id="addMemberBtn">＋ Add</button>
+              <button class="primary compact" id="orgAddBtn">＋ Add</button>
             </div>
-            <div id="teamList" class="card-list"></div>
-            <div id="emptyTeam" class="empty hidden">
-              <div>♙</div>
-              <b>No team members yet</b>
-              <p>Add your first team member to get started.</p>
+            <div id="orgList" class="card-list"></div>
+            <div id="emptyOrg" class="empty hidden">
+              <div>▣</div>
+              <b id="emptyOrgTitle">No companies yet</b>
+              <p id="emptyOrgText">Add your first company to get started.</p>
             </div>
           </div>
         </main>
@@ -149,28 +150,62 @@
             <span class="nav-ico" aria-hidden="true">▤</span>
             <span class="nav-label">Reports</span>
           </button>
-          <button class="nav-item admin-only" data-view="team" type="button">
-            <span class="nav-ico" aria-hidden="true">♙</span>
-            <span class="nav-label">Team</span>
+          <button class="nav-item admin-only" data-view="company" type="button">
+            <span class="nav-ico" aria-hidden="true">▣</span>
+            <span class="nav-label">Company</span>
           </button>
         </nav>
       </section>
     </div>
   </div>
 
+  <div class="modal-backdrop hidden" id="companyModal">
+    <div class="modal">
+      <button class="modal-close" data-close="companyModal" aria-label="Close">×</button>
+      <div class="eyebrow">COMPANY</div>
+      <h2>Add company</h2>
+      <p class="muted">Create a company workspace.</p>
+      <form id="companyForm">
+        <label for="companyName">Company name</label>
+        <input id="companyName" required maxlength="120" placeholder="Enter company name">
+        <div class="modal-actions">
+          <button type="button" class="outline" data-close="companyModal">Cancel</button>
+          <button class="primary" type="submit">Add company</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="teamModal">
+    <div class="modal">
+      <button class="modal-close" data-close="teamModal" aria-label="Close">×</button>
+      <div class="eyebrow">TEAM</div>
+      <h2>Add team</h2>
+      <p class="muted">Create a team inside this company.</p>
+      <form id="teamForm">
+        <label for="teamName">Team name</label>
+        <input id="teamName" required maxlength="120" placeholder="Enter team name">
+        <div class="modal-actions">
+          <button type="button" class="outline" data-close="teamModal">Cancel</button>
+          <button class="primary" type="submit">Add team</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-backdrop hidden" id="memberModal">
     <div class="modal">
-      <button class="modal-close" id="closeModal" aria-label="Close">×</button>
-      <div class="eyebrow">TEAM MANAGEMENT</div>
-      <h2>Add team member</h2>
-      <p class="muted">Create a profile for a new team member.</p>
+      <button class="modal-close" data-close="memberModal" aria-label="Close">×</button>
+      <div class="eyebrow">MEMBER</div>
+      <h2>Add member</h2>
+      <p class="muted">Add a person to this team.</p>
       <form id="memberForm">
         <label for="memberName">Full name</label>
-        <input id="memberName" required maxlength="100" placeholder="Enter team member's name">
+        <input id="memberName" required maxlength="100" placeholder="Enter member name">
         <label for="memberPhone">Phone number</label>
         <input id="memberPhone" required type="tel" inputmode="tel" placeholder="Enter phone number">
         <div class="modal-actions">
-          <button type="button" class="outline" id="cancelModal">Cancel</button>
+          <button type="button" class="outline" data-close="memberModal">Cancel</button>
           <button class="primary" type="submit">Add member</button>
         </div>
       </form>

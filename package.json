@@ -7,6 +7,7 @@
     "db:setup": "node scripts/setup-db.mjs",
     "db:role": "node scripts/create-app-role.mjs",
     "db:fix-rls": "node scripts/fix-rls.mjs",
+    "db:migrate-companies": "node scripts/migrate-companies.mjs",
     "db:test": "node scripts/test-app-role.mjs"
   },
   "keywords": [],

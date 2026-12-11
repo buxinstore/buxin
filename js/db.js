@@ -6,12 +6,26 @@ function getSql() {
   return neon(url);
 }
 
+function mapCompany(row) {
+  return { id: row.id, name: row.name, createdAt: row.created_at };
+}
+
+function mapTeam(row) {
+  return {
+    id: row.id,
+    companyId: row.company_id,
+    name: row.name,
+    createdAt: row.created_at
+  };
+}
+
 function mapMember(row) {
   return {
     id: row.id,
     name: row.name,
     phone: row.phone,
     role: row.role,
+    teamId: row.team_id || null,
     addedAt: row.added_at
   };
 }
@@ -30,21 +44,41 @@ function mapReport(row) {
 
 export async function fetchAllData() {
   const sql = getSql();
-  const [members, reports] = await Promise.all([
-    sql`select id, name, phone, role, added_at from members order by added_at asc`,
+  const [companies, teams, members, reports] = await Promise.all([
+    sql`select id, name, created_at from companies order by name asc`,
+    sql`select id, company_id, name, created_at from teams order by name asc`,
+    sql`select id, name, phone, role, team_id, added_at from members order by added_at asc`,
     sql`select id, member_id, member_name, title, description, work_date::text as work_date, created_at from reports order by created_at desc`
   ]);
   return {
+    companies: companies.map(mapCompany),
+    teams: teams.map(mapTeam),
     members: members.map(mapMember),
     reports: reports.map(mapReport)
   };
 }
 
+export async function insertCompany(company) {
+  const sql = getSql();
+  await sql`
+    insert into companies (id, name, created_at)
+    values (${company.id}, ${company.name}, ${company.createdAt})
+  `;
+}
+
+export async function insertTeam(team) {
+  const sql = getSql();
+  await sql`
+    insert into teams (id, company_id, name, created_at)
+    values (${team.id}, ${team.companyId}, ${team.name}, ${team.createdAt})
+  `;
+}
+
 export async function insertMember(member) {
   const sql = getSql();
   await sql`
-    insert into members (id, name, phone, role, added_at)
-    values (${member.id}, ${member.name}, ${member.phone}, ${member.role}, ${member.addedAt})
+    insert into members (id, name, phone, role, team_id, added_at)
+    values (${member.id}, ${member.name}, ${member.phone}, ${member.role}, ${member.teamId}, ${member.addedAt})
   `;
 }
 

@@ -498,6 +498,50 @@ textarea {
   font: 800 20px Manrope, sans-serif;
 }
 
+.back-btn {
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: 700 13px 'DM Sans', sans-serif;
+  padding: 0 0 6px;
+  cursor: pointer;
+}
+
+.nav-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.nav-card-main {
+  min-width: 0;
+}
+
+.nav-card-main b {
+  display: block;
+  font-size: 15px;
+}
+
+.nav-card-main small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chevron {
+  color: #94a3b8;
+  font-size: 22px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
 .filters {
   display: flex;
   flex-direction: column;

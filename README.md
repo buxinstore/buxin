@@ -7,12 +7,13 @@ Open `index.html` in a modern browser, or serve the folder with any static host.
 
 ## Access
 - Administrator signs in with phone **0000**
-- Admins add team members from the **Team** tab
+- Admins manage **Company → Team → Member** from the Company tab
 - Members submit daily work with title, description, and date
 
 ## Features
 - Mobile app layout with bottom navigation
-- Neon-backed members and work reports
+- Companies contain teams; teams contain members
+- Neon-backed organization and work reports
 - Date and member filters for reports
 - CSV export for administrators
 
