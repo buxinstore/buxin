@@ -246,10 +246,10 @@ $("workForm").addEventListener("submit", async e => {
     $("workForm").reset();
     $("workDate").value = today();
     renderAll();
-    toast("Your daily work has been saved to Neon.");
+    toast("Work submitted successfully.");
   } catch (err) {
     console.error(err);
-    toast("Could not save report. Check Neon connection.");
+    toast("Could not save report. Please try again.");
   }
 });
 
@@ -287,10 +287,10 @@ $("memberForm").addEventListener("submit", async e => {
     refreshLoginOptions();
     renderTeam();
     refreshEmployeeFilter();
-    toast("Team member saved to Neon.");
+    toast("Team member added.");
   } catch (err) {
     console.error(err);
-    toast("Could not save member. Check Neon connection.");
+    toast("Could not add member. Please try again.");
   }
 });
 
@@ -316,15 +316,24 @@ $("filterDate").addEventListener("change", renderReports);
 $("filterEmployee").addEventListener("change", renderReports);
 
 async function boot() {
+  // Keep the app at a fixed scale unless the user intentionally zooms via browser UI.
+  document.addEventListener("gesturestart", e => e.preventDefault(), { passive: false });
+  document.addEventListener(
+    "touchmove",
+    e => {
+      if (e.touches.length > 1) e.preventDefault();
+    },
+    { passive: false }
+  );
+
   try {
     await refreshFromNeon();
     refreshLoginOptions();
     $("workDate").value = today();
-    toast("Connected to Neon.");
   } catch (err) {
     console.error(err);
     refreshLoginOptions();
-    toast("Could not connect to Neon. Check js/config.js");
+    toast("Unable to load workspace. Please refresh.");
   }
 }
 
