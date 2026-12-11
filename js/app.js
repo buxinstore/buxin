@@ -1,5 +1,6 @@
 import { fetchAllData, insertMember, insertReport } from "./db.js";
 
+const SESSION_KEY = "teambuxin_session_v1";
 const ADMIN_FALLBACK = { id: "admin", name: "Administrator", phone: "0000", role: "admin", addedAt: new Date().toISOString() };
 let state = { members: [], reports: [] };
 let currentUser = null;
@@ -8,6 +9,27 @@ const $ = (id) => document.getElementById(id);
 const today = () => new Date().toISOString().slice(0, 10);
 const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+
+function readSession() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    if (!raw || !raw.userId) return null;
+    return {
+      userId: String(raw.userId),
+      view: ["home", "reports", "team"].includes(raw.view) ? raw.view : "home"
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeSession(userId, view) {
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ userId, view }));
+}
+
+function clearSession() {
+  localStorage.removeItem(SESSION_KEY);
+}
 
 function toast(msg) {
   const t = $("toast");
@@ -57,21 +79,25 @@ async function refreshFromNeon() {
   state.reports = data.reports;
 }
 
-function login(id) {
+function login(id, view = "home") {
   currentUser = allPeople().find(p => p.id === id);
-  if (!currentUser) return;
+  if (!currentUser) return false;
+  const allowedView = view === "team" && currentUser.role !== "admin" ? "home" : view;
   document.body.classList.toggle("is-admin", currentUser.role === "admin");
   syncProfileUI();
   $("loginView").classList.add("hidden");
   $("appView").classList.remove("hidden");
   $("workDate").value = today();
   closeProfileSheet();
-  showView("home");
+  writeSession(currentUser.id, allowedView);
+  showView(allowedView);
   renderAll();
+  return true;
 }
 
 function logout() {
   currentUser = null;
+  clearSession();
   document.body.classList.remove("is-admin");
   $("appView").classList.add("hidden");
   $("loginView").classList.remove("hidden");
@@ -85,7 +111,9 @@ function closeProfileSheet() {
 }
 
 function showView(view) {
+  if (view === "team" && currentUser?.role !== "admin") view = "home";
   activeView = view;
+  if (currentUser) writeSession(currentUser.id, view);
   document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
   $(view + "View").classList.remove("hidden");
   document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.view === view));
@@ -330,6 +358,11 @@ async function boot() {
     await refreshFromNeon();
     refreshLoginOptions();
     $("workDate").value = today();
+
+    const session = readSession();
+    if (session && allPeople().some(p => p.id === session.userId)) {
+      login(session.userId, session.view);
+    }
   } catch (err) {
     console.error(err);
     refreshLoginOptions();
