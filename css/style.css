@@ -498,6 +498,68 @@ textarea {
   font: 800 20px Manrope, sans-serif;
 }
 
+.people-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.person-option {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 12px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.person-option .avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 14px;
+}
+
+.person-option .meta {
+  min-width: 0;
+}
+
+.person-option b {
+  display: block;
+  font-size: 15px;
+}
+
+.person-option small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.person-option.active {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  box-shadow: 0 0 0 3px #dbeafe;
+}
+
+.people-empty {
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .back-btn {
   border: 0;
   background: none;

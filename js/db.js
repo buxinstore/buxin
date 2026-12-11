@@ -42,14 +42,28 @@ function mapReport(row) {
   };
 }
 
+async function safeQuery(label, runner) {
+  try {
+    return await runner();
+  } catch (err) {
+    console.error("Failed loading", label, err);
+    return [];
+  }
+}
+
 export async function fetchAllData() {
   const sql = getSql();
   const [companies, teams, members, reports] = await Promise.all([
-    sql`select id, name, created_at from companies order by name asc`,
-    sql`select id, company_id, name, created_at from teams order by name asc`,
-    sql`select id, name, phone, role, team_id, added_at from members order by added_at asc`,
-    sql`select id, member_id, member_name, title, description, work_date::text as work_date, created_at from reports order by created_at desc`
+    safeQuery("companies", () => sql`select id, name, created_at from companies order by name asc`),
+    safeQuery("teams", () => sql`select id, company_id, name, created_at from teams order by name asc`),
+    safeQuery("members", () => sql`select id, name, phone, role, team_id, added_at from members order by added_at asc`),
+    safeQuery("reports", () => sql`select id, member_id, member_name, title, description, work_date::text as work_date, created_at from reports order by created_at desc`)
   ]);
+
+  if (!members.length) {
+    throw new Error("Could not load members");
+  }
+
   return {
     companies: companies.map(mapCompany),
     teams: teams.map(mapTeam),

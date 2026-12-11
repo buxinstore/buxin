@@ -88,18 +88,37 @@ function membersForTeam(teamId) {
 }
 
 function memberOrgLabel(member) {
+  if (!member || member.role === "admin") return "Administrator";
   const team = getTeam(member.teamId);
   const company = team ? getCompany(team.companyId) : null;
   if (company && team) return company.name + " · " + team.name;
   if (team) return team.name;
-  return "Unassigned";
+  return "Team member";
 }
 
 function refreshLoginOptions() {
-  const sel = $("loginName");
-  sel.innerHTML = '<option value="">Select your name</option>' + allPeople().map(p =>
-    '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>"
-  ).join("");
+  const list = $("loginPeople");
+  const hidden = $("loginName");
+  const people = allPeople();
+  const selected = hidden.value;
+
+  if (!people.length) {
+    list.innerHTML = '<div class="people-empty">No accounts found yet.</div>';
+    hidden.value = "";
+    return;
+  }
+
+  list.innerHTML = people.map(p => {
+    const detail = p.role === "admin" ? "Administrator" : memberOrgLabel(p);
+    const active = selected === p.id ? " active" : "";
+    return '<button type="button" class="person-option' + active + '" role="option" data-person-id="' + esc(p.id) + '" aria-selected="' + (selected === p.id ? "true" : "false") + '">' +
+      '<div class="avatar">' + esc(p.name.slice(0, 1).toUpperCase()) + '</div>' +
+      '<div class="meta"><b>' + esc(p.name) + "</b><small>" + esc(detail) + "</small></div></button>";
+  }).join("");
+
+  if (selected && !people.some(p => p.id === selected)) {
+    hidden.value = "";
+  }
 }
 
 function syncProfileUI() {
@@ -172,6 +191,7 @@ function logout() {
   $("appView").classList.add("hidden");
   $("loginView").classList.remove("hidden");
   $("loginPhone").value = "";
+  $("loginName").value = "";
   closeProfileSheet();
   refreshLoginOptions();
 }
@@ -428,6 +448,13 @@ function closeModal(id) {
   if (form) form.reset();
 }
 
+$("loginPeople").addEventListener("click", e => {
+  const btn = e.target.closest("[data-person-id]");
+  if (!btn) return;
+  $("loginName").value = btn.dataset.personId;
+  refreshLoginOptions();
+});
+
 $("loginForm").addEventListener("submit", e => {
   e.preventDefault();
   const person = allPeople().find(p => p.id === $("loginName").value);
@@ -598,6 +625,9 @@ async function boot() {
     },
     { passive: false }
   );
+
+  // Show at least the admin option immediately, then refresh from Neon.
+  refreshLoginOptions();
 
   try {
     await refreshFromNeon();

@@ -27,8 +27,9 @@
           <h2>Sign in</h2>
           <p class="muted">Choose your name to open your workspace.</p>
           <form id="loginForm">
-            <label for="loginName">Your name</label>
-            <select id="loginName" required></select>
+            <label>Your name</label>
+            <div id="loginPeople" class="people-list" role="listbox" aria-label="Your name"></div>
+            <input type="hidden" id="loginName" required>
             <label for="loginPhone">Phone number</label>
             <input id="loginPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Registered phone number" required>
             <button class="primary full" type="submit">Continue <span>→</span></button>
