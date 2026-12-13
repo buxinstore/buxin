@@ -414,7 +414,7 @@ function renderMemberTimetable() {
     const cls = ["tt-row", isCurrent ? "current" : "", isFuture ? "future" : "", status === "Done" ? "done" : "", status === "Not Done" ? "notdone" : ""].join(" ");
     return '<div class="' + cls + '" data-slot-key="' + esc(key) + '">' +
       '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + (isCurrent ? " · Now" : "") + "</div>" +
-      "<h4>" + esc(saved?.title || slot.task) + "</h4>" +
+      "<h4>" + esc(slot.task) + "</h4>" +
       '<p class="desc">' + esc(slot.details || "") + "</p>" +
       (saved ? '<span class="status-pill ' + (saved.status === "Done" ? "done" : "notdone") + '">' + esc(saved.status) + "</span>" : "") +
       '<div class="tt-actions">' +
