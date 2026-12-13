@@ -75,22 +75,44 @@
             </div>
             <div class="stats-row" id="statsGrid"></div>
             <div class="stack">
+              <div class="panel hidden" id="timetablePanel">
+                <div class="panel-head">
+                  <div>
+                    <h3>Today's Timetable</h3>
+                    <p class="muted" id="timetableDayLabel">Your tasks for today.</p>
+                  </div>
+                </div>
+                <div class="tt-toolbar">
+                  <label for="timetableDate">View day</label>
+                  <input type="date" id="timetableDate">
+                </div>
+                <div class="progress-wrap hidden" id="timetableProgressWrap">
+                  <div class="progress-label" id="timetableProgressLabel">0 of 0 done</div>
+                  <div class="progress-bar"><span id="timetableProgressFill"></span></div>
+                </div>
+                <div id="timetableList" class="tt-list"></div>
+                <div id="timetableRest" class="empty hidden">
+                  <div>☀</div>
+                  <b>Rest day / no tasks</b>
+                  <p>There is no timetable for this day. You can still add an extra task below.</p>
+                </div>
+              </div>
               <div class="panel" id="workFormPanel">
                 <div class="panel-head">
                   <div>
-                    <h3>Submit daily work</h3>
-                    <p class="muted">Record what you worked on today.</p>
+                    <h3 id="workFormTitle">Add extra task</h3>
+                    <p class="muted" id="workFormHint">Record work that is not on the timetable.</p>
                   </div>
                   <span class="panel-icon">＋</span>
                 </div>
                 <form id="workForm">
                   <label for="workTitle">Work title</label>
-                  <input id="workTitle" maxlength="120" placeholder="e.g. Tested the robotics sensors" required>
+                  <input id="workTitle" maxlength="120" placeholder="e.g. Helped set up the lab" required>
                   <label for="workDescription">What did you do?</label>
                   <textarea id="workDescription" rows="4" maxlength="3000" placeholder="Describe the work you completed..." required></textarea>
                   <label for="workDate">Work date</label>
                   <input id="workDate" type="date" required>
-                  <button class="primary full" type="submit">Submit work <span>→</span></button>
+                  <button class="primary full" type="submit">Submit extra task <span>→</span></button>
                 </form>
               </div>
               <div class="panel">
@@ -114,13 +136,49 @@
             <div class="filters">
               <input type="date" id="filterDate" aria-label="Filter by date">
               <select id="filterEmployee" class="admin-only" aria-label="Filter by employee"></select>
-              <button class="outline admin-only" id="exportBtn">↓ Export CSV</button>
+              <button class="outline admin-only" id="exportBtn">↓ Export Excel</button>
             </div>
+            <div id="completionList" class="card-list admin-only"></div>
             <div id="reportsList" class="card-list"></div>
             <div id="emptyReports" class="empty hidden">
               <div>▤</div>
               <b>No reports found</b>
               <p>Try changing your filters or submit your first work report.</p>
+            </div>
+          </div>
+
+          <div id="timetablesView" class="view hidden">
+            <div class="section-intro">
+              <h2>Timetables</h2>
+              <p class="muted">Upload, preview, and edit employee timetables.</p>
+            </div>
+            <div class="panel stack-gap">
+              <label for="timezoneSelect">Business timezone</label>
+              <select id="timezoneSelect"></select>
+              <button type="button" class="outline" id="downloadTemplateBtn">↓ Download template</button>
+              <label for="timetableFile">Upload Excel or CSV</label>
+              <input type="file" id="timetableFile" accept=".csv,.xlsx,.xls">
+              <div class="upload-modes">
+                <label class="choice"><input type="radio" name="uploadMode" value="add" checked> Add to existing</label>
+                <label class="choice"><input type="radio" name="uploadMode" value="replace"> Replace affected employees</label>
+              </div>
+              <button type="button" class="primary" id="previewUploadBtn">Preview upload</button>
+              <div id="uploadPreview" class="hidden"></div>
+            </div>
+            <div class="panel stack-gap" style="margin-top:14px">
+              <div class="section-intro with-action">
+                <div>
+                  <h2>Timetable rows</h2>
+                  <p class="muted">Add, edit, copy, or delete rows.</p>
+                </div>
+                <button class="primary compact" id="addSlotBtn" type="button">＋ Add</button>
+              </div>
+              <div class="filters">
+                <select id="slotFilterEmployee" aria-label="Filter timetable by employee"></select>
+                <select id="slotFilterDay" aria-label="Filter timetable by day"></select>
+              </div>
+              <button type="button" class="outline" id="copyDayBtn">Copy a day to other days</button>
+              <div id="slotAdminList" class="card-list"></div>
             </div>
           </div>
 
@@ -150,6 +208,10 @@
           <button class="nav-item" data-view="reports" type="button">
             <span class="nav-ico" aria-hidden="true">▤</span>
             <span class="nav-label">Reports</span>
+          </button>
+          <button class="nav-item admin-only" data-view="timetables" type="button">
+            <span class="nav-ico" aria-hidden="true">◷</span>
+            <span class="nav-label">Times</span>
           </button>
           <button class="nav-item admin-only" data-view="company" type="button">
             <span class="nav-ico" aria-hidden="true">▣</span>
@@ -213,7 +275,55 @@
     </div>
   </div>
 
+  <div class="modal-backdrop hidden" id="slotModal">
+    <div class="modal">
+      <button class="modal-close" data-close="slotModal" aria-label="Close">×</button>
+      <div class="eyebrow">TIMETABLE</div>
+      <h2 id="slotModalTitle">Add timetable row</h2>
+      <form id="slotForm">
+        <input type="hidden" id="slotId">
+        <label for="slotEmployee">Employee</label>
+        <select id="slotEmployee" required></select>
+        <label for="slotDay">Day</label>
+        <select id="slotDay" required></select>
+        <label for="slotStart">Start</label>
+        <input id="slotStart" type="time" required>
+        <label for="slotEnd">End</label>
+        <input id="slotEnd" type="time" required>
+        <label for="slotTask">Task</label>
+        <input id="slotTask" required maxlength="120" placeholder="Task title">
+        <label for="slotDetails">Details</label>
+        <textarea id="slotDetails" rows="3" maxlength="1000" placeholder="Optional details"></textarea>
+        <div class="modal-actions">
+          <button type="button" class="outline" data-close="slotModal">Cancel</button>
+          <button class="primary" type="submit">Save row</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="copyDayModal">
+    <div class="modal">
+      <button class="modal-close" data-close="copyDayModal" aria-label="Close">×</button>
+      <div class="eyebrow">TIMETABLE</div>
+      <h2>Copy a day</h2>
+      <form id="copyDayForm">
+        <label for="copyEmployee">Employee</label>
+        <select id="copyEmployee" required></select>
+        <label for="copyFromDay">Copy from</label>
+        <select id="copyFromDay" required></select>
+        <label>Copy to</label>
+        <div id="copyToDays" class="day-checks"></div>
+        <div class="modal-actions">
+          <button type="button" class="outline" data-close="copyDayModal">Cancel</button>
+          <button class="primary" type="submit">Copy day</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status"></div>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="js/config.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>

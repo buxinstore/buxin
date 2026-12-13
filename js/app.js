@@ -4,30 +4,52 @@ import {
   insertTeam,
   insertMember,
   insertReport,
+  upsertSlotReport,
+  insertTimetableSlot,
+  updateTimetableSlot,
+  deleteTimetableSlot,
+  deleteTimetableForEmployees,
+  saveTimezone,
   deleteCompany,
   deleteTeam,
   deleteMember
 } from "./db.js";
+import {
+  DAY_OPTIONS,
+  formatSlotLabel,
+  zonedNow,
+  weekdayForDate,
+  slotsForMemberDay,
+  parseCsv,
+  rowsToObjects,
+  validateTimetableRecords,
+  SAMPLE_TEMPLATE_CSV,
+  timeToMinutes,
+  normalizeTime
+} from "./timetable.js";
 
 const SESSION_KEY = "teambuxin_session_v1";
 const ADMIN_FALLBACK = { id: "admin", name: "Administrator", phone: "0000", role: "admin", addedAt: new Date().toISOString() };
-let state = { companies: [], teams: [], members: [], reports: [] };
+let state = { companies: [], teams: [], members: [], reports: [], slots: [], settings: {} };
 let currentUser = null;
 let activeView = "home";
-let orgLevel = "companies"; // companies | teams | members
+let orgLevel = "companies";
 let selectedCompanyId = null;
 let selectedTeamId = null;
+let pendingUpload = null;
+const slotDraft = {};
 
 const $ = (id) => document.getElementById(id);
-const today = () => new Date().toISOString().slice(0, 10);
 const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+const tz = () => state.settings.timezone || "Asia/Kolkata";
+const today = () => zonedNow(tz()).date;
 
 function readSession() {
   try {
     const raw = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
     if (!raw || !raw.userId) return null;
-    const view = ["home", "reports", "company"].includes(raw.view) ? raw.view : "home";
+    const view = ["home", "reports", "company", "timetables"].includes(raw.view) ? raw.view : "home";
     return {
       userId: String(raw.userId),
       view,
@@ -145,6 +167,8 @@ async function refreshFromNeon() {
   state.teams = data.teams;
   state.members = data.members;
   state.reports = data.reports;
+  state.slots = data.slots || [];
+  state.settings = data.settings || {};
 }
 
 function restoreOrgState(session) {
@@ -171,12 +195,14 @@ function restoreOrgState(session) {
 function login(id, view = "home", session = null) {
   currentUser = allPeople().find(p => p.id === id);
   if (!currentUser) return false;
-  const allowedView = view === "company" && currentUser.role !== "admin" ? "home" : view;
+  let allowedView = view;
+  if (currentUser.role !== "admin" && (view === "company" || view === "timetables")) allowedView = "home";
   document.body.classList.toggle("is-admin", currentUser.role === "admin");
   syncProfileUI();
   $("loginView").classList.add("hidden");
   $("appView").classList.remove("hidden");
   $("workDate").value = today();
+  if ($("timetableDate")) $("timetableDate").value = today();
   closeProfileSheet();
   if (session) restoreOrgState(session);
   else {
@@ -210,26 +236,42 @@ function closeProfileSheet() {
 }
 
 function showView(view) {
-  if (view === "company" && currentUser?.role !== "admin") view = "home";
+  if ((view === "company" || view === "timetables") && currentUser?.role !== "admin") view = "home";
   if (view === "team") view = "company";
   activeView = view;
   if (currentUser) writeSession(currentUser.id, view);
   document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
   $(view + "View").classList.remove("hidden");
   document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.view === view));
-  const titles = { home: "Overview", reports: "Work reports", company: "Companies" };
+  const titles = { home: "Overview", reports: "Work reports", company: "Companies", timetables: "Timetables" };
   $("pageTitle").textContent = titles[view] || "Overview";
   $("topEyebrow").textContent = currentUser?.role === "admin" ? "ADMIN WORKSPACE" : "TEAM WORKSPACE";
   closeProfileSheet();
   document.querySelector(".app-main")?.scrollTo(0, 0);
   if (view === "reports") renderReports();
   if (view === "company") renderOrg();
+  if (view === "timetables") renderTimetableAdmin();
+  if (view === "home") renderHome();
 }
 
 function visibleReports() {
   return currentUser.role === "admin"
     ? state.reports
     : state.reports.filter(r => r.memberId === currentUser.id);
+}
+
+function slotKey(slot) {
+  return slot.start + "-" + slot.end;
+}
+
+function findSlotReport(memberId, date, slot) {
+  const key = slotKey(slot);
+  return state.reports.find(r =>
+    r.memberId === memberId &&
+    r.workDate === date &&
+    r.timeSlot === key &&
+    !r.isExtra
+  );
 }
 
 function renderStats() {
@@ -254,39 +296,124 @@ function renderStats() {
 function renderRecent() {
   const reports = visibleReports()
     .filter(r => r.workDate === today())
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)))
     .slice(0, 5);
   $("recentHeading").textContent = currentUser.role === "admin" ? "Today's company activity" : "Today's work";
   $("recentList").innerHTML = reports.length
     ? reports.map(r => {
         const member = state.members.find(m => m.id === r.memberId);
         const org = member && currentUser.role === "admin" ? memberOrgLabel(member) : "";
-        return '<div class="item-card"><b>' + esc(r.title) + '</b><p class="desc">' + esc(r.description) +
+        return '<div class="item-card"><b>' + esc(r.title) + '</b><p class="desc">' + esc(r.notes || r.description) +
           '</p><div class="item-meta">' +
           (currentUser.role === "admin" ? "<span>" + esc(r.memberName) + "</span>" : "") +
+          (r.status ? "<span>" + esc(r.status) + "</span>" : "") +
           (org ? "<span>" + esc(org) + "</span>" : "") +
-          "<span>" + fmtTime(r.createdAt) + "</span></div></div>";
+          "<span>" + fmtTime(r.updatedAt || r.createdAt) + "</span></div></div>";
       }).join("")
     : '<div class="empty"><div>▤</div><b>No work submitted today</b><p>Submitted reports will appear here.</p></div>';
 }
 
+function renderMemberTimetable() {
+  const panel = $("timetablePanel");
+  if (!panel) return;
+  const isMember = currentUser.role === "member";
+  panel.classList.toggle("hidden", !isMember);
+  $("workFormPanel").classList.toggle("hidden", currentUser.role === "admin");
+  if (!isMember) return;
+
+  const dateInput = $("timetableDate");
+  if (!dateInput.value) dateInput.value = today();
+  const date = dateInput.value;
+  const now = zonedNow(tz());
+  const weekday = weekdayForDate(date, tz());
+  const slots = slotsForMemberDay(state.slots, currentUser.name, weekday);
+  const isToday = date === now.date;
+  const isPastDay = date < now.date;
+  const locked = isPastDay || date > now.date ? isPastDay : false;
+  const canEditDay = date === now.date;
+
+  $("timetableDayLabel").textContent = weekday + " · " + fmtDate(date) + (canEditDay ? "" : " · Read only");
+
+  if (!slots.length) {
+    $("timetableList").innerHTML = "";
+    $("timetableRest").classList.remove("hidden");
+    $("timetableProgressWrap").classList.add("hidden");
+    return;
+  }
+
+  $("timetableRest").classList.add("hidden");
+  $("timetableProgressWrap").classList.remove("hidden");
+  const doneCount = slots.filter(s => findSlotReport(currentUser.id, date, s)?.status === "Done").length;
+  $("timetableProgressLabel").textContent = doneCount + " of " + slots.length + " done";
+  $("timetableProgressFill").style.width = Math.round((doneCount / slots.length) * 100) + "%";
+
+  $("timetableList").innerHTML = slots.map(slot => {
+    const key = slotKey(slot);
+    const saved = findSlotReport(currentUser.id, date, slot);
+    const draft = slotDraft[date + "|" + key] || {};
+    const status = draft.status || saved?.status || "";
+    const notes = draft.notes ?? saved?.notes ?? "";
+    const startM = timeToMinutes(slot.start);
+    const endM = timeToMinutes(slot.end);
+    const isCurrent = isToday && now.minutes >= startM && now.minutes < endM;
+    const isFuture = isToday && now.minutes < startM;
+    const disabled = !canEditDay || isFuture;
+    const cls = ["tt-row", isCurrent ? "current" : "", isFuture ? "future" : "", status === "Done" ? "done" : "", status === "Not Done" ? "notdone" : ""].join(" ");
+    return '<div class="' + cls + '" data-slot-key="' + esc(key) + '">' +
+      '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + (isCurrent ? " · Now" : "") + "</div>" +
+      "<h4>" + esc(saved?.title || slot.task) + "</h4>" +
+      '<p class="desc">' + esc(slot.details || "") + "</p>" +
+      (saved ? '<span class="status-pill ' + (saved.status === "Done" ? "done" : "notdone") + '">' + esc(saved.status) + "</span>" : "") +
+      '<div class="tt-actions">' +
+      '<button type="button" class="btn-done' + (status === "Done" ? " active" : "") + '" data-status="Done" ' + (disabled ? "disabled" : "") + ">Done</button>" +
+      '<button type="button" class="btn-notdone' + (status === "Not Done" ? " active" : "") + '" data-status="Not Done" ' + (disabled ? "disabled" : "") + ">Not Done</button>" +
+      "</div>" +
+      '<textarea data-notes maxlength="1000" placeholder="' + (status === "Not Done" ? "Note required for Not Done" : "Notes") + '" ' + (disabled ? "disabled" : "") + ">" + esc(notes) + "</textarea>" +
+      '<button type="button" class="primary full" data-submit-slot="' + esc(slot.id) + '" ' + (disabled ? "disabled" : "") + ">" + (saved ? "Update" : "Submit") + "</button>" +
+      (disabled && isFuture ? '<p class="muted">Available when this slot starts.</p>' : "") +
+      (locked || !canEditDay ? '<p class="muted">This day is locked.</p>' : "") +
+      "</div>";
+  }).join("");
+}
+
 function renderHome() {
-  const h = new Date().getHours();
+  const h = zonedNow(tz()).minutes / 60;
   $("welcomeTitle").textContent =
     (h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") +
     ", " + currentUser.name.split(" ")[0];
   $("welcomeSubtitle").textContent =
     currentUser.role === "admin"
-      ? "Manage companies, teams, and daily work reports."
-      : "Keep your daily progress up to date.";
+      ? "Manage companies, teams, timetables, and daily work reports."
+      : "Complete today's timetable and keep your progress up to date.";
   $("todayLabel").textContent = new Date().toLocaleDateString(undefined, {
     weekday: "short",
     day: "numeric",
     month: "short"
   });
-  $("workFormPanel").classList.toggle("hidden", currentUser.role === "admin");
+  $("workFormTitle").textContent = currentUser.role === "member" ? "Add extra task" : "Submit daily work";
   renderStats();
+  renderMemberTimetable();
   renderRecent();
+}
+
+function adminDayRows(date, member) {
+  const weekday = weekdayForDate(date, tz());
+  const slots = slotsForMemberDay(state.slots, member.name, weekday);
+  return slots.map(slot => {
+    const saved = findSlotReport(member.id, date, slot);
+    return {
+      date,
+      member,
+      weekday,
+      timeSlot: formatSlotLabel(slot.start, slot.end),
+      timeKey: slotKey(slot),
+      title: saved?.title || slot.task,
+      status: saved?.status || "Pending",
+      notes: saved?.notes || "",
+      submittedAt: saved ? (saved.updatedAt || saved.createdAt) : "",
+      extra: false
+    };
+  });
 }
 
 function renderReports() {
@@ -295,17 +422,117 @@ function renderReports() {
   const emp = $("filterEmployee").value;
   if (date) list = list.filter(r => r.workDate === date);
   if (currentUser.role === "admin" && emp) list = list.filter(r => r.memberId === emp);
+
+  if (currentUser.role === "admin") {
+    const reportDate = date || today();
+    const members = emp ? companyMembersOnly().filter(m => m.id === emp) : companyMembersOnly();
+    const pendingRows = [];
+    const completion = members.map(m => {
+      const rows = adminDayRows(reportDate, m);
+      rows.forEach(r => {
+        if (r.status === "Pending") pendingRows.push(r);
+      });
+      const done = rows.filter(r => r.status === "Done").length;
+      const pct = rows.length ? Math.round((done / rows.length) * 100) : 0;
+      return { member: m, done, total: rows.length, pct };
+    });
+    $("completionList").innerHTML = completion.map(c =>
+      '<div class="item-card completion-card"><b>' + esc(c.member.name) + "</b><small>" +
+      c.done + " of " + c.total + " done · " + c.pct + "% on " + fmtDate(reportDate) + "</small></div>"
+    ).join("");
+
+    const extras = list.filter(r => r.isExtra || !r.timeSlot);
+    const submittedSlots = list.filter(r => r.timeSlot && !r.isExtra);
+    const cards = [
+      ...pendingRows.map(r =>
+        '<div class="item-card pending"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.timeSlot) +
+        '</span><div class="item-meta"><span>' + esc(r.member.name) + "</span><span class=\"status-pill pending\">Pending</span><span>" +
+        fmtDate(r.date) + "</span></div></div>"
+      ),
+      ...submittedSlots.map(r => {
+        const member = state.members.find(m => m.id === r.memberId);
+        const org = member ? memberOrgLabel(member) : "";
+        const cls = r.status === "Not Done" ? " notdone" : "";
+        return '<div class="item-card' + cls + '"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.notes || r.description) +
+          '</span><div class="item-meta"><span>' + esc(r.memberName) + "</span>" +
+          (org ? "<span>" + esc(org) + "</span>" : "") +
+          '<span class="status-pill ' + (r.status === "Done" ? "done" : "notdone") + '">' + esc(r.status || "Done") + "</span>" +
+          "<span>" + esc(r.timeSlot) + "</span><span>" + fmtDate(r.workDate) + "</span><span>" + fmtTime(r.updatedAt || r.createdAt) + "</span></div></div>";
+      }),
+      ...extras.map(r => {
+        const member = state.members.find(m => m.id === r.memberId);
+        const org = member ? memberOrgLabel(member) : "";
+        return '<div class="item-card"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.description) +
+          '</span><div class="item-meta"><span>' + esc(r.memberName) + "</span>" +
+          (org ? "<span>" + esc(org) + "</span>" : "") +
+          "<span>Extra task</span><span>" + fmtDate(r.workDate) + "</span><span>" + fmtTime(r.createdAt) + "</span></div></div>";
+      })
+    ];
+    $("reportsList").innerHTML = cards.join("");
+    $("emptyReports").classList.toggle("hidden", cards.length > 0);
+    $("reportsList").classList.toggle("hidden", !cards.length);
+    return;
+  }
+
+  $("completionList").innerHTML = "";
   list.sort((a, b) => b.workDate.localeCompare(a.workDate) || String(b.createdAt).localeCompare(String(a.createdAt)));
   $("reportsList").innerHTML = list.map(r => {
-    const member = state.members.find(m => m.id === r.memberId);
-    const org = member ? memberOrgLabel(member) : "";
-    return '<div class="item-card"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.description) +
-      '</span><div class="item-meta"><span>' + esc(r.memberName) + "</span>" +
-      (org ? "<span>" + esc(org) + "</span>" : "") +
-      "<span>" + fmtDate(r.workDate) + "</span><span>" + fmtTime(r.createdAt) + "</span></div></div>";
+    const cls = r.status === "Not Done" ? " notdone" : "";
+    return '<div class="item-card' + cls + '"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.notes || r.description) +
+      '</span><div class="item-meta">' +
+      (r.status ? '<span class="status-pill ' + (r.status === "Done" ? "done" : "notdone") + '">' + esc(r.status) + "</span>" : "") +
+      (r.timeSlot ? "<span>" + esc(r.timeSlot) + "</span>" : "") +
+      "<span>" + fmtDate(r.workDate) + "</span><span>" + fmtTime(r.updatedAt || r.createdAt) + "</span></div></div>";
   }).join("");
   $("emptyReports").classList.toggle("hidden", list.length > 0);
   $("reportsList").classList.toggle("hidden", !list.length);
+}
+
+function fillTimezoneSelect() {
+  const zones = ["Asia/Kolkata", "Africa/Banjul", "Africa/Dakar", "UTC", "Europe/London", "America/New_York"];
+  const current = tz();
+  if (!zones.includes(current)) zones.unshift(current);
+  $("timezoneSelect").innerHTML = zones.map(z => '<option value="' + z + '"' + (z === current ? " selected" : "") + ">" + z + "</option>").join("");
+}
+
+function employeeSelectHtml(includeAll = true) {
+  return (includeAll ? '<option value="ALL">ALL</option>' : "") +
+    companyMembersOnly().map(m => '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>").join("");
+}
+
+function renderTimetableAdmin() {
+  fillTimezoneSelect();
+  $("slotEmployee").innerHTML = employeeSelectHtml(true);
+  $("copyEmployee").innerHTML = employeeSelectHtml(true);
+  $("slotDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+  $("copyFromDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+  $("copyToDays").innerHTML = DAY_OPTIONS.map(d =>
+    '<label class="choice"><input type="checkbox" name="copyTo" value="' + d + '"> ' + d + "</label>"
+  ).join("");
+
+  const empFilter = $("slotFilterEmployee");
+  const dayFilter = $("slotFilterDay");
+  const oldEmp = empFilter.value;
+  const oldDay = dayFilter.value;
+  empFilter.innerHTML = '<option value="">All employees</option><option value="ALL">ALL</option>' +
+    companyMembersOnly().map(m => '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>").join("");
+  dayFilter.innerHTML = '<option value="">All days</option>' + DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+  empFilter.value = oldEmp;
+  dayFilter.value = oldDay;
+
+  let rows = state.slots.slice();
+  if (empFilter.value) rows = rows.filter(s => s.employeeKey === empFilter.value);
+  if (dayFilter.value) rows = rows.filter(s => s.day === dayFilter.value);
+  rows.sort((a, b) => a.employeeKey.localeCompare(b.employeeKey) || a.day.localeCompare(b.day) || timeToMinutes(a.start) - timeToMinutes(b.start));
+  $("slotAdminList").innerHTML = rows.length
+    ? rows.map(s =>
+        '<div class="item-card slot-admin-card"><b>' + esc(s.task) + "</b><span class=\"desc\">" + esc(s.details) +
+        '</span><div class="item-meta"><span>' + esc(s.employeeKey) + "</span><span>" + esc(s.day) + "</span><span>" +
+        esc(formatSlotLabel(s.start, s.end)) + '</span></div><div class="row-actions">' +
+        '<button type="button" class="outline" data-edit-slot="' + esc(s.id) + '">Edit</button>' +
+        '<button type="button" class="danger-btn" data-delete-slot="' + esc(s.id) + '">Delete</button></div></div>'
+      ).join("")
+    : '<div class="empty"><div>◷</div><b>No timetable rows</b><p>Upload a file or add a row to get started.</p></div>';
 }
 
 function renderOrg() {
@@ -411,6 +638,7 @@ function renderAll() {
   refreshEmployeeFilter();
   if (activeView === "reports") renderReports();
   if (activeView === "company") renderOrg();
+  if (activeView === "timetables") renderTimetableAdmin();
 }
 
 function refreshEmployeeFilter() {
@@ -422,34 +650,73 @@ function refreshEmployeeFilter() {
   s.value = old;
 }
 
-function exportCSV() {
-  const list = visibleReports().slice().sort((a, b) => a.workDate.localeCompare(b.workDate));
-  const rows = [
-    ["Employee", "Company", "Team", "Work date", "Work title", "Description", "Submitted at"],
-    ...list.map(r => {
-      const member = state.members.find(m => m.id === r.memberId);
-      const team = member ? getTeam(member.teamId) : null;
-      const company = team ? getCompany(team.companyId) : null;
-      return [
-        r.memberName,
-        company?.name || "",
-        team?.name || "",
-        r.workDate,
-        r.title,
-        r.description,
-        new Date(r.createdAt).toLocaleString()
-      ];
-    })
-  ];
-  const csv = rows.map(row => row.map(v => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(",")).join("\r\n");
-  const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+function downloadBlob(filename, blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "work-reports-" + today() + ".csv";
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
-  toast("Report exported.");
+}
+
+function exportCSV() {
+  const date = $("filterDate").value || today();
+  const emp = $("filterEmployee").value;
+  const members = currentUser.role === "admin"
+    ? (emp ? companyMembersOnly().filter(m => m.id === emp) : companyMembersOnly())
+    : [currentUser];
+  const rows = [["Date", "Employee name", "Phone", "Weekday", "Time slot", "Task title", "Status", "Notes", "Submitted at"]];
+
+  for (const m of members) {
+    const dayRows = adminDayRows(date, m);
+    for (const r of dayRows) {
+      rows.push([
+        r.date,
+        m.name,
+        m.phone,
+        r.weekday,
+        r.timeSlot,
+        r.title,
+        r.status,
+        r.notes,
+        r.submittedAt ? new Date(r.submittedAt).toLocaleString() : ""
+      ]);
+    }
+    const extras = state.reports.filter(rep =>
+      rep.memberId === m.id &&
+      (rep.isExtra || !rep.timeSlot) &&
+      (!$("filterDate").value || rep.workDate === $("filterDate").value)
+    );
+    const extraList = $("filterDate").value ? extras : state.reports.filter(rep => rep.memberId === m.id && (rep.isExtra || !rep.timeSlot));
+    for (const r of extraList) {
+      rows.push([
+        r.workDate,
+        r.memberName,
+        m.phone,
+        r.weekday || weekdayForDate(r.workDate, tz()),
+        r.timeSlot || "Extra",
+        r.title,
+        r.status || "Done",
+        r.notes || r.description,
+        new Date(r.updatedAt || r.createdAt).toLocaleString()
+      ]);
+    }
+  }
+
+  if (window.XLSX) {
+    const sheet = window.XLSX.utils.aoa_to_sheet(rows);
+    const book = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(book, sheet, "Reports");
+    const out = window.XLSX.write(book, { bookType: "xlsx", type: "array" });
+    downloadBlob(
+      "work-reports-" + today() + ".xlsx",
+      new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })
+    );
+  } else {
+    const csv = rows.map(row => row.map(v => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(",")).join("\r\n");
+    downloadBlob("work-reports-" + today() + ".csv", new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  }
+  toast("Excel file exported.");
 }
 
 function openModal(id) {
@@ -460,6 +727,44 @@ function closeModal(id) {
   $(id).classList.add("hidden");
   const form = $(id).querySelector("form");
   if (form) form.reset();
+}
+
+async function seedSampleTimetable() {
+  const parsed = rowsToObjects(parseCsv(SAMPLE_TEMPLATE_CSV));
+  const { valid } = validateTimetableRecords(parsed.records, state.members, parsed.missing);
+  for (const row of valid) {
+    const exists = state.slots.some(s =>
+      s.employeeKey === row.employeeKey && s.day === row.day && s.start === row.start && s.end === row.end && s.task === row.task
+    );
+    if (exists) continue;
+    try {
+      await insertTimetableSlot({
+        id: newId(),
+        employeeKey: row.employeeKey,
+        day: row.day,
+        start: row.start,
+        end: row.end,
+        task: row.task,
+        details: row.details,
+        createdAt: new Date().toISOString()
+      });
+    } catch (err) {
+      console.error("Seed row failed", row, err);
+    }
+  }
+  await refreshFromNeon();
+}
+
+async function parseUploadFile(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".csv")) {
+    return parseCsv(await file.text());
+  }
+  if (!window.XLSX) throw new Error("Excel reader is not available.");
+  const buf = await file.arrayBuffer();
+  const wb = window.XLSX.read(buf, { type: "array" });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  return window.XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
 }
 
 $("loginPeople").addEventListener("click", e => {
@@ -491,7 +796,14 @@ $("workForm").addEventListener("submit", async e => {
     title,
     description,
     workDate,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    phone: currentUser.phone,
+    weekday: weekdayForDate(workDate, tz()),
+    timeSlot: null,
+    status: "Done",
+    notes: description,
+    isExtra: true,
+    updatedAt: new Date().toISOString()
   };
   try {
     await insertReport(report);
@@ -499,10 +811,65 @@ $("workForm").addEventListener("submit", async e => {
     $("workForm").reset();
     $("workDate").value = today();
     renderAll();
-    toast("Work submitted successfully.");
+    toast("Extra task submitted.");
   } catch (err) {
     console.error(err);
     toast("Could not save report. Please try again.");
+  }
+});
+
+$("timetableDate")?.addEventListener("change", renderMemberTimetable);
+
+$("timetableList")?.addEventListener("click", async e => {
+  const row = e.target.closest(".tt-row");
+  if (!row) return;
+  const key = row.dataset.slotKey;
+  const date = $("timetableDate").value;
+  const draftKey = date + "|" + key;
+  if (e.target.dataset.status) {
+    slotDraft[draftKey] = { ...(slotDraft[draftKey] || {}), status: e.target.dataset.status };
+    const notesEl = row.querySelector("[data-notes]");
+    slotDraft[draftKey].notes = notesEl.value;
+    renderMemberTimetable();
+    return;
+  }
+  const submitId = e.target.dataset.submitSlot;
+  if (!submitId) return;
+  if (date !== today()) return toast("Only today can be submitted.");
+  const weekday = weekdayForDate(date, tz());
+  const slot = slotsForMemberDay(state.slots, currentUser.name, weekday).find(s => s.id === submitId);
+  if (!slot) return;
+  const now = zonedNow(tz());
+  if (now.minutes < timeToMinutes(slot.start)) return toast("This slot has not started yet.");
+  const status = slotDraft[draftKey]?.status || findSlotReport(currentUser.id, date, slot)?.status;
+  const notes = (row.querySelector("[data-notes]")?.value || "").trim();
+  if (!status) return toast("Choose Done or Not Done.");
+  if (status === "Not Done" && !notes) return toast("Please add a note when marking Not Done.");
+  try {
+    await upsertSlotReport({
+      id: newId(),
+      memberId: currentUser.id,
+      memberName: currentUser.name,
+      title: slot.task,
+      description: notes || status,
+      workDate: date,
+      createdAt: new Date().toISOString(),
+      phone: currentUser.phone,
+      weekday,
+      timeSlot: slotKey(slot),
+      status,
+      notes,
+      slotId: slot.id,
+      isExtra: false,
+      updatedAt: new Date().toISOString()
+    });
+    delete slotDraft[draftKey];
+    await refreshFromNeon();
+    renderAll();
+    toast("Saved.");
+  } catch (err) {
+    console.error(err);
+    toast("Could not save this slot. Please try again.");
   }
 });
 
@@ -601,8 +968,8 @@ document.querySelectorAll("[data-close]").forEach(btn => {
   btn.addEventListener("click", () => closeModal(btn.dataset.close));
 });
 
-["companyModal", "teamModal", "memberModal"].forEach(id => {
-  $(id).addEventListener("click", e => {
+["companyModal", "teamModal", "memberModal", "slotModal", "copyDayModal"].forEach(id => {
+  $(id)?.addEventListener("click", e => {
     if (e.target === $(id)) closeModal(id);
   });
 });
@@ -685,6 +1052,205 @@ $("memberForm").addEventListener("submit", async e => {
   }
 });
 
+$("downloadTemplateBtn")?.addEventListener("click", () => {
+  if (window.XLSX) {
+    const matrix = parseCsv(SAMPLE_TEMPLATE_CSV);
+    const sheet = window.XLSX.utils.aoa_to_sheet(matrix);
+    const book = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(book, sheet, "Timetable");
+    const out = window.XLSX.write(book, { bookType: "xlsx", type: "array" });
+    downloadBlob(
+      "timetable-template.xlsx",
+      new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })
+    );
+    return;
+  }
+  downloadBlob("timetable-template.csv", new Blob([SAMPLE_TEMPLATE_CSV], { type: "text/csv;charset=utf-8" }));
+});
+
+$("timezoneSelect")?.addEventListener("change", async () => {
+  try {
+    await saveTimezone($("timezoneSelect").value);
+    await refreshFromNeon();
+    toast("Timezone saved.");
+  } catch (err) {
+    console.error(err);
+    toast("Could not save timezone.");
+  }
+});
+
+$("previewUploadBtn")?.addEventListener("click", async () => {
+  const file = $("timetableFile").files[0];
+  if (!file) return toast("Choose a CSV or Excel file first.");
+  try {
+    const matrix = await parseUploadFile(file);
+    const parsed = rowsToObjects(matrix);
+    const result = validateTimetableRecords(parsed.records, state.members, parsed.missing);
+    pendingUpload = result;
+    const box = $("uploadPreview");
+    box.classList.remove("hidden");
+    box.innerHTML =
+      (result.errors.length
+        ? "<b>Fix these issues before importing invalid rows:</b>" + result.errors.map(e =>
+            '<div class="preview-error">Row ' + e.rowNumber + ": " + esc(e.message) + "</div>"
+          ).join("")
+        : '<div class="preview-ok">All rows look valid.</div>') +
+      "<p class=\"muted\">Valid rows ready: " + result.valid.length + "</p>" +
+      result.valid.map(r =>
+        '<div class="item-card"><b>' + esc(r.task) + "</b><div class=\"item-meta\"><span>" + esc(r.employeeKey) +
+        "</span><span>" + esc(r.day) + "</span><span>" + esc(formatSlotLabel(r.start, r.end)) + "</span></div></div>"
+      ).join("") +
+      (result.valid.length ? '<button type="button" class="primary full" id="confirmImportBtn">Import valid rows</button>' : "");
+  } catch (err) {
+    console.error(err);
+    toast("Could not read that file.");
+  }
+});
+
+$("uploadPreview")?.addEventListener("click", async e => {
+  if (e.target.id !== "confirmImportBtn" || !pendingUpload) return;
+  if (!pendingUpload.valid.length) return toast("There are no valid rows to import.");
+  const mode = document.querySelector('input[name="uploadMode"]:checked')?.value || "add";
+  const keys = [...new Set(pendingUpload.valid.map(r => r.employeeKey))];
+  if (mode === "replace") {
+    if (!confirm("Replace the existing timetable for: " + keys.join(", ") + "?")) return;
+    await deleteTimetableForEmployees(keys);
+  }
+  let added = 0;
+  let skipped = 0;
+  await refreshFromNeon();
+  for (const row of pendingUpload.valid) {
+    const dup = state.slots.some(s =>
+      s.employeeKey === row.employeeKey && s.day === row.day && s.start === row.start && s.end === row.end && s.task === row.task
+    );
+    if (mode === "add" && dup) {
+      skipped++;
+      continue;
+    }
+    await insertTimetableSlot({
+      id: newId(),
+      employeeKey: row.employeeKey,
+      day: row.day,
+      start: row.start,
+      end: row.end,
+      task: row.task,
+      details: row.details,
+      createdAt: new Date().toISOString()
+    });
+    added++;
+  }
+  pendingUpload = null;
+  await refreshFromNeon();
+  renderTimetableAdmin();
+  $("uploadPreview").classList.add("hidden");
+  toast("Imported " + added + " row(s)" + (skipped ? ", skipped " + skipped + " duplicate(s)" : "") + ".");
+});
+
+$("addSlotBtn")?.addEventListener("click", () => {
+  $("slotModalTitle").textContent = "Add timetable row";
+  $("slotId").value = "";
+  openModal("slotModal");
+  $("slotEmployee").innerHTML = employeeSelectHtml(true);
+  $("slotDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+});
+
+$("slotAdminList")?.addEventListener("click", async e => {
+  const editId = e.target.dataset.editSlot;
+  const delId = e.target.dataset.deleteSlot;
+  if (editId) {
+    const slot = state.slots.find(s => s.id === editId);
+    if (!slot) return;
+    openModal("slotModal");
+    $("slotEmployee").innerHTML = employeeSelectHtml(true);
+    $("slotDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+    $("slotModalTitle").textContent = "Edit timetable row";
+    $("slotId").value = slot.id;
+    $("slotEmployee").value = slot.employeeKey;
+    $("slotDay").value = slot.day;
+    $("slotStart").value = slot.start;
+    $("slotEnd").value = slot.end;
+    $("slotTask").value = slot.task;
+    $("slotDetails").value = slot.details || "";
+  }
+  if (delId) {
+    if (!confirm("Delete this timetable row? Past reports will stay unchanged.")) return;
+    await deleteTimetableSlot(delId);
+    await refreshFromNeon();
+    renderTimetableAdmin();
+    toast("Row deleted.");
+  }
+});
+
+$("slotForm")?.addEventListener("submit", async e => {
+  e.preventDefault();
+  const slot = {
+    id: $("slotId").value || newId(),
+    employeeKey: $("slotEmployee").value,
+    day: $("slotDay").value,
+    start: normalizeTime($("slotStart").value),
+    end: normalizeTime($("slotEnd").value),
+    task: $("slotTask").value.trim(),
+    details: $("slotDetails").value.trim(),
+    createdAt: new Date().toISOString()
+  };
+  if (!slot.start || !slot.end || timeToMinutes(slot.end) <= timeToMinutes(slot.start)) {
+    return toast("End time must be after start time.");
+  }
+  try {
+    if ($("slotId").value) await updateTimetableSlot(slot);
+    else await insertTimetableSlot(slot);
+    await refreshFromNeon();
+    closeModal("slotModal");
+    renderTimetableAdmin();
+    toast("Timetable saved. Past reports were not changed.");
+  } catch (err) {
+    console.error(err);
+    toast("Could not save timetable row.");
+  }
+});
+
+$("copyDayBtn")?.addEventListener("click", () => {
+  openModal("copyDayModal");
+  $("copyEmployee").innerHTML = employeeSelectHtml(true);
+  $("copyFromDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+});
+
+$("copyDayForm")?.addEventListener("submit", async e => {
+  e.preventDefault();
+  const employee = $("copyEmployee").value;
+  const fromDay = $("copyFromDay").value;
+  const targets = [...document.querySelectorAll('input[name="copyTo"]:checked')].map(i => i.value).filter(d => d !== fromDay);
+  if (!targets.length) return toast("Choose at least one target day.");
+  const source = state.slots.filter(s => s.employeeKey === employee && s.day === fromDay);
+  if (!source.length) return toast("No rows found for that employee and day.");
+  try {
+    for (const day of targets) {
+      for (const s of source) {
+        await insertTimetableSlot({
+          id: newId(),
+          employeeKey: employee,
+          day,
+          start: s.start,
+          end: s.end,
+          task: s.task,
+          details: s.details,
+          createdAt: new Date().toISOString()
+        });
+      }
+    }
+    await refreshFromNeon();
+    closeModal("copyDayModal");
+    renderTimetableAdmin();
+    toast("Day copied.");
+  } catch (err) {
+    console.error(err);
+    toast("Could not copy that day.");
+  }
+});
+
+$("slotFilterEmployee")?.addEventListener("change", renderTimetableAdmin);
+$("slotFilterDay")?.addEventListener("change", renderTimetableAdmin);
+
 $("logoutBtn").addEventListener("click", logout);
 
 $("profileMenuBtn").addEventListener("click", () => {
@@ -716,13 +1282,15 @@ async function boot() {
     { passive: false }
   );
 
-  // Show at least the admin option immediately, then refresh from Neon.
   refreshLoginOptions();
 
   try {
     await refreshFromNeon();
+    await seedSampleTimetable();
     refreshLoginOptions();
     $("workDate").value = today();
+    if ($("timetableDate")) $("timetableDate").value = today();
+    if ($("filterDate") && !$("filterDate").value) $("filterDate").value = today();
 
     const session = readSession();
     if (session && allPeople().some(p => p.id === session.userId)) {
@@ -736,3 +1304,6 @@ async function boot() {
 }
 
 boot();
+setInterval(() => {
+  if (currentUser?.role === "member" && activeView === "home") renderMemberTimetable();
+}, 60000);

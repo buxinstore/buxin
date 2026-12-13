@@ -1,0 +1,18 @@
+Employee,Day,Start,End,Task,Details
+ALL,Daily,08:00,08:30,Start of day,Check messages and review goals
+ALL,Daily,08:30,09:00,Team standup,Share yesterday progress and today plan
+ALL,Daily,09:00,09:30,Focus block,Work on assigned tasks
+ALL,Daily,09:30,10:00,Focus block,Continue assigned tasks
+ALL,Daily,10:00,10:30,Break,Short rest
+ALL,Daily,10:30,11:00,Project work,Work on current project
+ALL,Daily,11:00,11:30,Project work,Continue current project
+ALL,Daily,11:30,12:00,Documentation,Update notes and progress
+ALL,Daily,12:00,12:30,Lunch,Lunch break
+ALL,Daily,12:30,13:00,Lunch,Lunch break
+ALL,Daily,13:00,13:30,Afternoon work,Resume assigned tasks
+ALL,Daily,13:30,14:00,Afternoon work,Continue assigned tasks
+ALL,Daily,14:00,14:30,Collaboration,Help teammates or review work
+ALL,Daily,14:30,15:00,Review,Check quality of completed work
+ALL,Daily,15:00,15:30,Admin,Update reports and files
+ALL,Daily,15:30,16:00,End of day,Wrap up and submit remaining notes
+Fatu Bah,Monday,08:30,09:00,Investor research,Find 5 new investors
