@@ -11,7 +11,7 @@
   <title>TeamBuXin</title>
   <link rel="icon" href="assets/logo.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/logo.png">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=tt4">
 </head>
 <body>
   <div class="phone-frame">
@@ -74,6 +74,10 @@
               <div class="today-pill" id="todayLabel"></div>
             </div>
             <div class="stats-row" id="statsGrid"></div>
+            <div class="admin-home-actions" id="adminHomeActions">
+              <button type="button" class="outline" data-goto="reports">Reports</button>
+              <button type="button" class="primary" data-goto="timetables">Timetables</button>
+            </div>
             <div class="stack">
               <div class="panel hidden" id="timetablePanel">
                 <div class="panel-head">
@@ -137,6 +141,7 @@
               <input type="date" id="filterDate" aria-label="Filter by date">
               <select id="filterEmployee" class="admin-only" aria-label="Filter by employee"></select>
               <button class="outline admin-only" id="exportBtn">↓ Export Excel</button>
+              <button class="primary admin-only" type="button" data-goto="timetables">Timetables</button>
             </div>
             <div id="completionList" class="card-list admin-only"></div>
             <div id="reportsList" class="card-list"></div>
@@ -152,33 +157,24 @@
               <h2>Timetables</h2>
               <p class="muted">Upload, preview, and edit employee timetables.</p>
             </div>
-            <div class="panel stack-gap">
-              <label for="timezoneSelect">Business timezone</label>
-              <select id="timezoneSelect"></select>
-              <button type="button" class="outline" id="downloadTemplateBtn">↓ Download template</button>
-              <label for="timetableFile">Upload Excel or CSV</label>
-              <input type="file" id="timetableFile" accept=".csv,.xlsx,.xls">
-              <div class="upload-modes">
-                <label class="choice"><input type="radio" name="uploadMode" value="add" checked> Add to existing</label>
-                <label class="choice"><input type="radio" name="uploadMode" value="replace"> Replace affected employees</label>
-              </div>
-              <button type="button" class="primary" id="previewUploadBtn">Preview upload</button>
-              <div id="uploadPreview" class="hidden"></div>
+            <div class="tt-admin-actions">
+              <button type="button" class="primary full" id="uploadTimetableBtn">Upload Timetable (Excel/CSV)</button>
+              <button type="button" class="outline full" id="downloadTemplateBtn">Download Template</button>
+              <button type="button" class="primary full" id="addSlotBtn">Add Task Manually</button>
+            </div>
+            <input type="file" id="timetableFile" class="hidden-file" accept=".csv,.xlsx,.xls">
+            <div id="uploadPreview" class="panel hidden" style="margin-top:12px"></div>
+            <div class="panel stack-gap" style="margin-top:14px">
+              <label for="slotFilterEmployee">Employee</label>
+              <select id="slotFilterEmployee" aria-label="Choose an employee or ALL employees"></select>
+              <label for="slotFilterDay">Day</label>
+              <select id="slotFilterDay" aria-label="Choose a day from Monday to Sunday"></select>
+              <div id="slotAdminList" class="card-list"></div>
+              <button type="button" class="outline full" id="copyDayBtn">Copy this day to other days</button>
             </div>
             <div class="panel stack-gap" style="margin-top:14px">
-              <div class="section-intro with-action">
-                <div>
-                  <h2>Timetable rows</h2>
-                  <p class="muted">Add, edit, copy, or delete rows.</p>
-                </div>
-                <button class="primary compact" id="addSlotBtn" type="button">＋ Add</button>
-              </div>
-              <div class="filters">
-                <select id="slotFilterEmployee" aria-label="Filter timetable by employee"></select>
-                <select id="slotFilterDay" aria-label="Filter timetable by day"></select>
-              </div>
-              <button type="button" class="outline" id="copyDayBtn">Copy a day to other days</button>
-              <div id="slotAdminList" class="card-list"></div>
+              <label for="timezoneSelect">Business timezone</label>
+              <select id="timezoneSelect"></select>
             </div>
           </div>
 
@@ -211,7 +207,7 @@
           </button>
           <button class="nav-item admin-only" data-view="timetables" type="button">
             <span class="nav-ico" aria-hidden="true">◷</span>
-            <span class="nav-label">Times</span>
+            <span class="nav-label">Timetables</span>
           </button>
           <button class="nav-item admin-only" data-view="company" type="button">
             <span class="nav-ico" aria-hidden="true">▣</span>
@@ -286,11 +282,11 @@
         <select id="slotEmployee" required></select>
         <label for="slotDay">Day</label>
         <select id="slotDay" required></select>
-        <label for="slotStart">Start</label>
+        <label for="slotStart">Start time</label>
         <input id="slotStart" type="time" required>
-        <label for="slotEnd">End</label>
+        <label for="slotEnd">End time</label>
         <input id="slotEnd" type="time" required>
-        <label for="slotTask">Task</label>
+        <label for="slotTask">Task title</label>
         <input id="slotTask" required maxlength="120" placeholder="Task title">
         <label for="slotDetails">Details</label>
         <textarea id="slotDetails" rows="3" maxlength="1000" placeholder="Optional details"></textarea>
@@ -324,7 +320,7 @@
 
   <div class="toast" id="toast" role="status"></div>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-  <script src="js/config.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <script src="js/config.js?v=tt4"></script>
+  <script type="module" src="js/app.js?v=tt4"></script>
 </body>
 </html>

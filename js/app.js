@@ -17,6 +17,7 @@ import {
 import {
   DAY_OPTIONS,
   formatSlotLabel,
+  format12h,
   zonedNow,
   weekdayForDate,
   slotsForMemberDay,
@@ -500,13 +501,30 @@ function employeeSelectHtml(includeAll = true) {
     companyMembersOnly().map(m => '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>").join("");
 }
 
+const ADMIN_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+function adminRowsForSelection(employee, day) {
+  const applies = s => s.day === "Daily" || s.day === day;
+  if (employee === "ALL") {
+    return state.slots
+      .filter(s => s.employeeKey === "ALL" && applies(s))
+      .sort((a, b) => timeToMinutes(a.start) - timeToMinutes(b.start) || a.task.localeCompare(b.task));
+  }
+  const dayRows = state.slots.filter(applies);
+  const specific = dayRows.filter(s => s.employeeKey === employee);
+  const shared = dayRows.filter(s => s.employeeKey === "ALL");
+  const used = new Set(specific.map(s => s.start + "|" + s.end));
+  return [...specific, ...shared.filter(s => !used.has(s.start + "|" + s.end))]
+    .sort((a, b) => timeToMinutes(a.start) - timeToMinutes(b.start) || a.task.localeCompare(b.task));
+}
+
 function renderTimetableAdmin() {
   fillTimezoneSelect();
   $("slotEmployee").innerHTML = employeeSelectHtml(true);
   $("copyEmployee").innerHTML = employeeSelectHtml(true);
   $("slotDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
   $("copyFromDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
-  $("copyToDays").innerHTML = DAY_OPTIONS.map(d =>
+  $("copyToDays").innerHTML = ADMIN_DAYS.concat(["Daily"]).map(d =>
     '<label class="choice"><input type="checkbox" name="copyTo" value="' + d + '"> ' + d + "</label>"
   ).join("");
 
@@ -514,25 +532,28 @@ function renderTimetableAdmin() {
   const dayFilter = $("slotFilterDay");
   const oldEmp = empFilter.value;
   const oldDay = dayFilter.value;
-  empFilter.innerHTML = '<option value="">All employees</option><option value="ALL">ALL</option>' +
+  empFilter.innerHTML = '<option value="ALL">ALL employees</option>' +
     companyMembersOnly().map(m => '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>").join("");
-  dayFilter.innerHTML = '<option value="">All days</option>' + DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
-  empFilter.value = oldEmp;
-  dayFilter.value = oldDay;
+  dayFilter.innerHTML = ADMIN_DAYS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+  empFilter.value = oldEmp && [...empFilter.options].some(o => o.value === oldEmp) ? oldEmp : "ALL";
+  const todayName = weekdayForDate(today(), tz());
+  dayFilter.value = ADMIN_DAYS.includes(oldDay) ? oldDay : (ADMIN_DAYS.includes(todayName) ? todayName : "Monday");
 
-  let rows = state.slots.slice();
-  if (empFilter.value) rows = rows.filter(s => s.employeeKey === empFilter.value);
-  if (dayFilter.value) rows = rows.filter(s => s.day === dayFilter.value);
-  rows.sort((a, b) => a.employeeKey.localeCompare(b.employeeKey) || a.day.localeCompare(b.day) || timeToMinutes(a.start) - timeToMinutes(b.start));
+  const rows = adminRowsForSelection(empFilter.value, dayFilter.value);
   $("slotAdminList").innerHTML = rows.length
     ? rows.map(s =>
-        '<div class="item-card slot-admin-card"><b>' + esc(s.task) + "</b><span class=\"desc\">" + esc(s.details) +
-        '</span><div class="item-meta"><span>' + esc(s.employeeKey) + "</span><span>" + esc(s.day) + "</span><span>" +
-        esc(formatSlotLabel(s.start, s.end)) + '</span></div><div class="row-actions">' +
+        '<div class="item-card slot-admin-card"><b>' + esc(s.task) + "</b>" +
+        '<div class="slot-fields"><span>Start</span><b>' + esc(format12h(s.start)) + "</b>" +
+        "<span>End</span><b>" + esc(format12h(s.end)) + "</b>" +
+        "<span>Task</span><b>" + esc(s.task) + "</b>" +
+        "<span>Details</span><b>" + esc(s.details || "—") + "</b></div>" +
+        '<div class="item-meta"><span>' + esc(s.employeeKey === "ALL" ? "ALL employees" : s.employeeKey) +
+        "</span><span>" + esc(s.day) + "</span></div>" +
+        '<div class="row-actions">' +
         '<button type="button" class="outline" data-edit-slot="' + esc(s.id) + '">Edit</button>' +
         '<button type="button" class="danger-btn" data-delete-slot="' + esc(s.id) + '">Delete</button></div></div>'
       ).join("")
-    : '<div class="empty"><div>◷</div><b>No timetable rows</b><p>Upload a file or add a row to get started.</p></div>';
+    : '<div class="empty"><div>◷</div><b>No tasks for this day</b><p>Upload a timetable or add a task manually.</p></div>';
 }
 
 function renderOrg() {
@@ -1079,7 +1100,7 @@ $("timezoneSelect")?.addEventListener("change", async () => {
   }
 });
 
-$("previewUploadBtn")?.addEventListener("click", async () => {
+async function previewSelectedTimetableFile() {
   const file = $("timetableFile").files[0];
   if (!file) return toast("Choose a CSV or Excel file first.");
   try {
@@ -1090,8 +1111,9 @@ $("previewUploadBtn")?.addEventListener("click", async () => {
     const box = $("uploadPreview");
     box.classList.remove("hidden");
     box.innerHTML =
+      "<b>Upload preview</b>" +
       (result.errors.length
-        ? "<b>Fix these issues before importing invalid rows:</b>" + result.errors.map(e =>
+        ? "<p>These rows will not be imported:</p>" + result.errors.map(e =>
             '<div class="preview-error">Row ' + e.rowNumber + ": " + esc(e.message) + "</div>"
           ).join("")
         : '<div class="preview-ok">All rows look valid.</div>') +
@@ -1100,17 +1122,21 @@ $("previewUploadBtn")?.addEventListener("click", async () => {
         '<div class="item-card"><b>' + esc(r.task) + "</b><div class=\"item-meta\"><span>" + esc(r.employeeKey) +
         "</span><span>" + esc(r.day) + "</span><span>" + esc(formatSlotLabel(r.start, r.end)) + "</span></div></div>"
       ).join("") +
-      (result.valid.length ? '<button type="button" class="primary full" id="confirmImportBtn">Import valid rows</button>' : "");
+      (result.valid.length
+        ? '<p class="muted">Confirm how to save these rows.</p>' +
+          '<button type="button" class="primary full" id="confirmAddBtn">Add to existing timetable</button>' +
+          '<button type="button" class="outline full" id="confirmReplaceBtn">Replace affected employees</button>'
+        : "");
+    box.scrollIntoView({ block: "start" });
   } catch (err) {
     console.error(err);
     toast("Could not read that file.");
   }
-});
+}
 
-$("uploadPreview")?.addEventListener("click", async e => {
-  if (e.target.id !== "confirmImportBtn" || !pendingUpload) return;
+async function importPendingUpload(mode) {
+  if (!pendingUpload) return;
   if (!pendingUpload.valid.length) return toast("There are no valid rows to import.");
-  const mode = document.querySelector('input[name="uploadMode"]:checked')?.value || "add";
   const keys = [...new Set(pendingUpload.valid.map(r => r.employeeKey))];
   if (mode === "replace") {
     if (!confirm("Replace the existing timetable for: " + keys.join(", ") + "?")) return;
@@ -1140,18 +1166,37 @@ $("uploadPreview")?.addEventListener("click", async e => {
     added++;
   }
   pendingUpload = null;
+  $("timetableFile").value = "";
   await refreshFromNeon();
   renderTimetableAdmin();
   $("uploadPreview").classList.add("hidden");
   toast("Imported " + added + " row(s)" + (skipped ? ", skipped " + skipped + " duplicate(s)" : "") + ".");
+}
+
+$("uploadTimetableBtn")?.addEventListener("click", () => {
+  $("timetableFile").value = "";
+  $("timetableFile").click();
+});
+
+$("timetableFile")?.addEventListener("change", previewSelectedTimetableFile);
+
+$("uploadPreview")?.addEventListener("click", async e => {
+  if (e.target.id === "confirmAddBtn") await importPendingUpload("add");
+  if (e.target.id === "confirmReplaceBtn") await importPendingUpload("replace");
 });
 
 $("addSlotBtn")?.addEventListener("click", () => {
-  $("slotModalTitle").textContent = "Add timetable row";
+  $("slotModalTitle").textContent = "Add Task Manually";
   $("slotId").value = "";
   openModal("slotModal");
   $("slotEmployee").innerHTML = employeeSelectHtml(true);
   $("slotDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+  $("slotEmployee").value = $("slotFilterEmployee").value || "ALL";
+  $("slotDay").value = $("slotFilterDay").value || "Monday";
+  $("slotStart").value = "";
+  $("slotEnd").value = "";
+  $("slotTask").value = "";
+  $("slotDetails").value = "";
 });
 
 $("slotAdminList")?.addEventListener("click", async e => {
@@ -1200,6 +1245,8 @@ $("slotForm")?.addEventListener("submit", async e => {
     if ($("slotId").value) await updateTimetableSlot(slot);
     else await insertTimetableSlot(slot);
     await refreshFromNeon();
+    $("slotFilterEmployee").value = slot.employeeKey;
+    if (ADMIN_DAYS.includes(slot.day)) $("slotFilterDay").value = slot.day;
     closeModal("slotModal");
     renderTimetableAdmin();
     toast("Timetable saved. Past reports were not changed.");
@@ -1213,6 +1260,8 @@ $("copyDayBtn")?.addEventListener("click", () => {
   openModal("copyDayModal");
   $("copyEmployee").innerHTML = employeeSelectHtml(true);
   $("copyFromDay").innerHTML = DAY_OPTIONS.map(d => '<option value="' + d + '">' + d + "</option>").join("");
+  $("copyEmployee").value = $("slotFilterEmployee").value || "ALL";
+  $("copyFromDay").value = $("slotFilterDay").value || "Monday";
 });
 
 $("copyDayForm")?.addEventListener("submit", async e => {
@@ -1221,11 +1270,15 @@ $("copyDayForm")?.addEventListener("submit", async e => {
   const fromDay = $("copyFromDay").value;
   const targets = [...document.querySelectorAll('input[name="copyTo"]:checked')].map(i => i.value).filter(d => d !== fromDay);
   if (!targets.length) return toast("Choose at least one target day.");
-  const source = state.slots.filter(s => s.employeeKey === employee && s.day === fromDay);
+  const source = state.slots.filter(s => s.employeeKey === employee && (s.day === fromDay || s.day === "Daily"));
   if (!source.length) return toast("No rows found for that employee and day.");
   try {
     for (const day of targets) {
       for (const s of source) {
+        const exists = state.slots.some(row =>
+          row.employeeKey === employee && row.day === day && row.start === s.start && row.end === s.end && row.task === s.task
+        );
+        if (exists) continue;
         await insertTimetableSlot({
           id: newId(),
           employeeKey: employee,

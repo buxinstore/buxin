@@ -1025,6 +1025,54 @@ body.is-admin .filters button.admin-only {
   justify-content: center;
 }
 
+.admin-home-actions {
+  display: none;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+body.is-admin .admin-home-actions { display: grid; }
+
+.admin-home-actions button,
+.tt-admin-actions button,
+.full {
+  min-height: 48px;
+  width: 100%;
+}
+
+.tt-admin-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hidden-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nav-item .nav-label {
+  font-size: 10px;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.slot-admin-card .slot-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.slot-admin-card .slot-fields span {
+  color: var(--muted);
+}
+
 /* —— Modal / toast —— */
 .modal-backdrop {
   position: fixed;
