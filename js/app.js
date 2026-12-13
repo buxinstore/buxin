@@ -15,7 +15,7 @@ import {
   deleteCompany,
   deleteTeam,
   deleteMember
-} from "./db.js";
+} from "./db.js?v=tt9";
 import {
   DAY_OPTIONS,
   formatSlotLabel,
@@ -29,7 +29,7 @@ import {
   SAMPLE_TEMPLATE_CSV,
   timeToMinutes,
   normalizeTime
-} from "./timetable.js";
+} from "./timetable.js?v=tt9";
 
 const SESSION_KEY = "teambuxin_session_v1";
 const ADMIN_FALLBACK = { id: "admin", name: "Administrator", phone: "0000", role: "admin", addedAt: new Date().toISOString() };
@@ -333,7 +333,9 @@ function renderMyTimetable() {
   ).join("");
 
   const slots = slotsForMemberDay(state.slots, currentUser.name, myTimetableDay);
-  $("myTimetableDayLabel").textContent = myTimetableDay + " · " + slots.length + " task" + (slots.length === 1 ? "" : "s");
+  $("myTimetableDayLabel").textContent = slots.length
+    ? myTimetableDay + " · " + slots.length + " task" + (slots.length === 1 ? "" : "s")
+    : "";
 
   if (!slots.length) {
     $("myTimetableList").innerHTML = "";
@@ -803,34 +805,6 @@ function closeModal(id) {
   if (form) form.reset();
 }
 
-async function seedSampleTimetable() {
-  if (state.settings?.timetable_seeded === "1") return;
-  const parsed = rowsToObjects(parseCsv(SAMPLE_TEMPLATE_CSV));
-  const { valid } = validateTimetableRecords(parsed.records, state.members, parsed.missing);
-  for (const row of valid) {
-    const exists = state.slots.some(s =>
-      s.employeeKey === row.employeeKey && s.day === row.day && s.start === row.start && s.end === row.end && s.task === row.task
-    );
-    if (exists) continue;
-    try {
-      await insertTimetableSlot({
-        id: newId(),
-        employeeKey: row.employeeKey,
-        day: row.day,
-        start: row.start,
-        end: row.end,
-        task: row.task,
-        details: row.details,
-        createdAt: new Date().toISOString()
-      });
-    } catch (err) {
-      console.error("Seed row failed", row, err);
-    }
-  }
-  await saveSetting("timetable_seeded", "1");
-  await refreshFromNeon();
-}
-
 async function parseUploadFile(file) {
   const name = file.name.toLowerCase();
   if (name.endsWith(".csv")) {
@@ -1192,9 +1166,8 @@ async function previewSelectedTimetableFile() {
         "</span><span>" + esc(r.day) + "</span><span>" + esc(formatSlotLabel(r.start, r.end)) + "</span></div></div>"
       ).join("") +
       (result.valid.length
-        ? '<p class="muted">Confirm how to save these rows.</p>' +
-          '<button type="button" class="primary full" id="confirmAddBtn">Add to existing timetable</button>' +
-          '<button type="button" class="outline full" id="confirmReplaceBtn">Replace affected employees</button>'
+        ? '<p class="muted">Saving replaces the current timetable for the employees in this file, using these rows exactly as written.</p>' +
+          '<button type="button" class="primary full" id="confirmReplaceBtn">Replace timetable for these employees</button>'
         : "");
     box.scrollIntoView({ block: "start" });
   } catch (err) {
@@ -1203,25 +1176,14 @@ async function previewSelectedTimetableFile() {
   }
 }
 
-async function importPendingUpload(mode) {
+async function importPendingUpload() {
   if (!pendingUpload) return;
   if (!pendingUpload.valid.length) return toast("There are no valid rows to import.");
   const keys = [...new Set(pendingUpload.valid.map(r => r.employeeKey))];
-  if (mode === "replace") {
-    if (!confirm("Replace the existing timetable for: " + keys.join(", ") + "?")) return;
-    await deleteTimetableForEmployees(keys);
-  }
+  if (!confirm("Replace the existing timetable for: " + keys.join(", ") + "? The uploaded rows will be saved exactly as written.")) return;
+  await deleteTimetableForEmployees(keys);
   let added = 0;
-  let skipped = 0;
-  await refreshFromNeon();
   for (const row of pendingUpload.valid) {
-    const dup = state.slots.some(s =>
-      s.employeeKey === row.employeeKey && s.day === row.day && s.start === row.start && s.end === row.end && s.task === row.task
-    );
-    if (mode === "add" && dup) {
-      skipped++;
-      continue;
-    }
     await insertTimetableSlot({
       id: newId(),
       employeeKey: row.employeeKey,
@@ -1239,7 +1201,7 @@ async function importPendingUpload(mode) {
   await refreshFromNeon();
   renderTimetableAdmin();
   $("uploadPreview").classList.add("hidden");
-  toast("Imported " + added + " row(s)" + (skipped ? ", skipped " + skipped + " duplicate(s)" : "") + ".");
+  toast("Replaced timetable with " + added + " uploaded row(s).");
 }
 
 $("uploadTimetableBtn")?.addEventListener("click", () => {
@@ -1250,8 +1212,7 @@ $("uploadTimetableBtn")?.addEventListener("click", () => {
 $("timetableFile")?.addEventListener("change", previewSelectedTimetableFile);
 
 $("uploadPreview")?.addEventListener("click", async e => {
-  if (e.target.id === "confirmAddBtn") await importPendingUpload("add");
-  if (e.target.id === "confirmReplaceBtn") await importPendingUpload("replace");
+  if (e.target.id === "confirmReplaceBtn") await importPendingUpload();
 });
 
 $("addSlotBtn")?.addEventListener("click", () => {
@@ -1303,8 +1264,8 @@ $("slotForm")?.addEventListener("submit", async e => {
     day: $("slotDay").value,
     start: normalizeTime($("slotStart").value),
     end: normalizeTime($("slotEnd").value),
-    task: $("slotTask").value.trim(),
-    details: $("slotDetails").value.trim(),
+    task: $("slotTask").value,
+    details: $("slotDetails").value,
     createdAt: new Date().toISOString()
   };
   if (!slot.start || !slot.end || timeToMinutes(slot.end) <= timeToMinutes(slot.start)) {
@@ -1423,7 +1384,6 @@ async function boot() {
 
   try {
     await refreshFromNeon();
-    await seedSampleTimetable();
     refreshLoginOptions();
     $("workDate").value = today();
     if ($("timetableDate")) $("timetableDate").value = today();

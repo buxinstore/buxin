@@ -164,6 +164,7 @@ export async function upsertSlotReport(report) {
   if (existing.length) {
     await sql`
       update reports set
+        title = ${report.title},
         description = ${report.description},
         notes = ${report.notes},
         status = ${report.status},
