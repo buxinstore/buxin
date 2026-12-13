@@ -351,6 +351,15 @@ function renderMyTimetable() {
   ).join("");
 }
 
+function dateForWeekday(dayName) {
+  const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const todayName = weekdayForDate(today(), tz());
+  const delta = names.indexOf(dayName) - names.indexOf(todayName);
+  const base = new Date(today() + "T12:00:00Z");
+  base.setUTCDate(base.getUTCDate() + delta);
+  return base.toISOString().slice(0, 10);
+}
+
 function renderMemberTimetable() {
   const panel = $("timetablePanel");
   if (!panel) return;
@@ -364,6 +373,12 @@ function renderMemberTimetable() {
   const date = dateInput.value;
   const now = zonedNow(tz());
   const weekday = weekdayForDate(date, tz());
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  if ($("homeTimetableDays")) {
+    $("homeTimetableDays").innerHTML = days.map(day =>
+      '<button type="button" data-home-day="' + day + '" class="' + (day === weekday ? "active" : "") + '">' + day + "</button>"
+    ).join("");
+  }
   const slots = slotsForMemberDay(state.slots, currentUser.name, weekday);
   const isToday = date === now.date;
   const isPastDay = date < now.date;
@@ -880,6 +895,13 @@ $("workForm").addEventListener("submit", async e => {
 });
 
 $("timetableDate")?.addEventListener("change", renderMemberTimetable);
+
+$("homeTimetableDays")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-home-day]");
+  if (!btn || !$("timetableDate")) return;
+  $("timetableDate").value = dateForWeekday(btn.dataset.homeDay);
+  renderMemberTimetable();
+});
 
 $("myTimetableDays")?.addEventListener("click", e => {
   const btn = e.target.closest("[data-my-day]");
