@@ -1022,6 +1022,31 @@ textarea {
   background: #eff6ff;
 }
 
+.member-only { display: flex; }
+body.is-admin .member-only { display: none; }
+
+.day-picker {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.day-picker button {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 12px;
+  font: 700 14px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+
+.day-picker button.active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: var(--blue-dark);
+}
+
 .admin-only { display: none; }
 body.is-admin .bottom-nav .admin-only { display: flex; }
 body.is-admin .filters select.admin-only { display: block; }

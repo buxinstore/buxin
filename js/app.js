@@ -52,7 +52,7 @@ function readSession() {
   try {
     const raw = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
     if (!raw || !raw.userId) return null;
-    const view = ["home", "reports", "company", "timetables"].includes(raw.view) ? raw.view : "home";
+    const view = ["home", "reports", "company", "timetables", "myTimetable"].includes(raw.view) ? raw.view : "home";
     return {
       userId: String(raw.userId),
       view,
@@ -200,6 +200,7 @@ function login(id, view = "home", session = null) {
   if (!currentUser) return false;
   let allowedView = view;
   if (currentUser.role !== "admin" && (view === "company" || view === "timetables")) allowedView = "home";
+  if (currentUser.role === "admin" && view === "myTimetable") allowedView = "home";
   document.body.classList.toggle("is-admin", currentUser.role === "admin");
   syncProfileUI();
   $("loginView").classList.add("hidden");
@@ -240,13 +241,15 @@ function closeProfileSheet() {
 
 function showView(view) {
   if ((view === "company" || view === "timetables") && currentUser?.role !== "admin") view = "home";
+  if (view === "myTimetable" && currentUser?.role === "admin") view = "home";
+  if (view === "myTimetable" && !$(view + "View")) view = "home";
   if (view === "team") view = "company";
   activeView = view;
   if (currentUser) writeSession(currentUser.id, view);
   document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
   $(view + "View").classList.remove("hidden");
   document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.view === view));
-  const titles = { home: "Overview", reports: "Work reports", company: "Companies", timetables: "Timetables" };
+  const titles = { home: "Overview", reports: "Work reports", company: "Companies", timetables: "Timetables", myTimetable: "View Timetable" };
   $("pageTitle").textContent = titles[view] || "Overview";
   $("topEyebrow").textContent = currentUser?.role === "admin" ? "ADMIN WORKSPACE" : "TEAM WORKSPACE";
   closeProfileSheet();
@@ -255,6 +258,7 @@ function showView(view) {
   if (view === "company") renderOrg();
   if (view === "timetables") renderTimetableAdmin();
   if (view === "home") renderHome();
+  if (view === "myTimetable") renderMyTimetable();
 }
 
 function visibleReports() {
@@ -314,6 +318,37 @@ function renderRecent() {
           "<span>" + fmtTime(r.updatedAt || r.createdAt) + "</span></div></div>";
       }).join("")
     : '<div class="empty"><div>▤</div><b>No work submitted today</b><p>Submitted reports will appear here.</p></div>';
+}
+
+let myTimetableDay = "";
+
+function renderMyTimetable() {
+  if (!currentUser || currentUser.role !== "member") return;
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const todayName = weekdayForDate(today(), tz());
+  if (!days.includes(myTimetableDay)) myTimetableDay = days.includes(todayName) ? todayName : "Monday";
+
+  $("myTimetableDays").innerHTML = days.map(day =>
+    '<button type="button" data-my-day="' + day + '" class="' + (day === myTimetableDay ? "active" : "") + '">' + day + "</button>"
+  ).join("");
+
+  const slots = slotsForMemberDay(state.slots, currentUser.name, myTimetableDay);
+  $("myTimetableDayLabel").textContent = myTimetableDay + " · " + slots.length + " task" + (slots.length === 1 ? "" : "s");
+
+  if (!slots.length) {
+    $("myTimetableList").innerHTML = "";
+    $("myTimetableEmpty").classList.remove("hidden");
+    return;
+  }
+
+  $("myTimetableEmpty").classList.add("hidden");
+  $("myTimetableList").innerHTML = slots.map(slot =>
+    '<div class="tt-row">' +
+      '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + "</div>" +
+      "<h4>" + esc(slot.task) + "</h4>" +
+      '<p class="desc">' + esc(slot.details || "") + "</p>" +
+    "</div>"
+  ).join("");
 }
 
 function renderMemberTimetable() {
@@ -662,6 +697,7 @@ function renderAll() {
   if (activeView === "reports") renderReports();
   if (activeView === "company") renderOrg();
   if (activeView === "timetables") renderTimetableAdmin();
+  if (activeView === "myTimetable") renderMyTimetable();
 }
 
 function refreshEmployeeFilter() {
@@ -844,6 +880,13 @@ $("workForm").addEventListener("submit", async e => {
 });
 
 $("timetableDate")?.addEventListener("change", renderMemberTimetable);
+
+$("myTimetableDays")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-my-day]");
+  if (!btn) return;
+  myTimetableDay = btn.dataset.myDay;
+  renderMyTimetable();
+});
 
 $("timetableList")?.addEventListener("click", async e => {
   const row = e.target.closest(".tt-row");

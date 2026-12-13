@@ -11,7 +11,7 @@
   <title>TeamBuXin</title>
   <link rel="icon" href="assets/logo.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/logo.png">
-  <link rel="stylesheet" href="css/style.css?v=tt5">
+  <link rel="stylesheet" href="css/style.css?v=tt6">
 </head>
 <body>
   <div class="phone-frame">
@@ -179,6 +179,21 @@
             </div>
           </div>
 
+          <div id="myTimetableView" class="view hidden">
+            <div class="section-intro">
+              <h2>View Timetable</h2>
+              <p class="muted">Choose a day to see the work assigned to you.</p>
+            </div>
+            <div class="day-picker" id="myTimetableDays" role="tablist" aria-label="Choose a weekday"></div>
+            <p class="muted" id="myTimetableDayLabel"></p>
+            <div id="myTimetableList" class="tt-list"></div>
+            <div id="myTimetableEmpty" class="empty hidden">
+              <div>☀</div>
+              <b>Rest day / no tasks</b>
+              <p>There is no timetable for this day.</p>
+            </div>
+          </div>
+
           <div id="companyView" class="view hidden">
             <div class="section-intro with-action">
               <div>
@@ -205,6 +220,10 @@
           <button class="nav-item" data-view="reports" type="button">
             <span class="nav-ico" aria-hidden="true">▤</span>
             <span class="nav-label">Reports</span>
+          </button>
+          <button class="nav-item member-only" data-view="myTimetable" type="button">
+            <span class="nav-ico" aria-hidden="true">◷</span>
+            <span class="nav-label">View Timetable</span>
           </button>
           <button class="nav-item admin-only" data-view="timetables" type="button">
             <span class="nav-ico" aria-hidden="true">◷</span>
@@ -322,6 +341,6 @@
   <div class="toast" id="toast" role="status"></div>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="js/config.js?v=tt5"></script>
-  <script type="module" src="js/app.js?v=tt5"></script>
+  <script type="module" src="js/app.js?v=tt6"></script>
 </body>
 </html>
