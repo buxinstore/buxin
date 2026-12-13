@@ -9,6 +9,8 @@ import {
   updateTimetableSlot,
   deleteTimetableSlot,
   deleteTimetableForEmployees,
+  deleteAllTimetableSlots,
+  saveSetting,
   saveTimezone,
   deleteCompany,
   deleteTeam,
@@ -751,6 +753,7 @@ function closeModal(id) {
 }
 
 async function seedSampleTimetable() {
+  if (state.settings?.timetable_seeded === "1") return;
   const parsed = rowsToObjects(parseCsv(SAMPLE_TEMPLATE_CSV));
   const { valid } = validateTimetableRecords(parsed.records, state.members, parsed.missing);
   for (const row of valid) {
@@ -773,6 +776,7 @@ async function seedSampleTimetable() {
       console.error("Seed row failed", row, err);
     }
   }
+  await saveSetting("timetable_seeded", "1");
   await refreshFromNeon();
 }
 
@@ -1253,6 +1257,21 @@ $("slotForm")?.addEventListener("submit", async e => {
   } catch (err) {
     console.error(err);
     toast("Could not save timetable row.");
+  }
+});
+
+$("resetTimetableBtn")?.addEventListener("click", async () => {
+  if (currentUser?.role !== "admin") return;
+  if (!confirm("Reset all timetables for every employee? Nobody will have a timetable. Past reports will stay unchanged.")) return;
+  try {
+    await deleteAllTimetableSlots();
+    await saveSetting("timetable_seeded", "1");
+    await refreshFromNeon();
+    renderTimetableAdmin();
+    toast("All timetables were reset.");
+  } catch (err) {
+    console.error(err);
+    toast("Could not reset timetables.");
   }
 });
 

@@ -637,6 +637,12 @@ textarea {
   padding: 6px 4px;
 }
 
+.reset-timetable-btn {
+  min-height: 48px;
+  width: 100%;
+  font-size: 14px;
+}
+
 .danger-btn {
   border: 1px solid #fecaca;
   background: #fef2f2;

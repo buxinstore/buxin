@@ -214,6 +214,19 @@ export async function deleteTimetableForEmployees(keys) {
   }
 }
 
+export async function deleteAllTimetableSlots() {
+  const sql = getSql();
+  await sql`delete from timetable_slots`;
+}
+
+export async function saveSetting(key, value) {
+  const sql = getSql();
+  await sql`
+    insert into app_settings (key, value) values (${key}, ${value})
+    on conflict (key) do update set value = excluded.value
+  `;
+}
+
 export async function saveTimezone(tz) {
   const sql = getSql();
   await sql`
