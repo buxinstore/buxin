@@ -54,7 +54,7 @@ export function formatSlotLabel(start, end) {
   return format12h(start) + " – " + format12h(end);
 }
 
-export function zonedNow(timeZone) {
+export function zonedNow(timeZone, instant) {
   const tz = timeZone || "Asia/Kolkata";
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: tz,
@@ -64,14 +64,18 @@ export function zonedNow(timeZone) {
     weekday: "long",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hourCycle: "h23"
-  }).formatToParts(new Date());
+  }).formatToParts(instant instanceof Date ? instant : new Date());
   const get = type => parts.find(p => p.type === type)?.value;
   const date = get("year") + "-" + get("month") + "-" + get("day");
+  const seconds = Number(get("second") || 0);
   return {
     date,
     weekday: get("weekday"),
     minutes: Number(get("hour")) * 60 + Number(get("minute")),
+    seconds,
+    minuteExact: Number(get("hour")) * 60 + Number(get("minute")) + seconds / 60,
     timeZone: tz
   };
 }

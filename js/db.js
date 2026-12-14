@@ -46,7 +46,12 @@ function mapReport(row) {
     notes: row.notes || row.description || "",
     slotId: row.slot_id || "",
     isExtra: !!row.is_extra,
-    updatedAt: row.updated_at || row.created_at
+    updatedAt: row.updated_at || row.created_at,
+    submittedAt: row.submitted_at || "",
+    slotEnd: row.slot_end || "",
+    minutesLate: row.minutes_late == null ? "" : row.minutes_late,
+    flag: row.flag || "",
+    unlocked: !!row.unlocked
   };
 }
 
@@ -72,15 +77,48 @@ async function safeQuery(label, runner) {
   }
 }
 
+export async function fetchServerClock() {
+  const sql = getSql();
+  const rows = await sql`select server_now, local_date::text as local_date, local_time::text as local_time, weekday_name from server_clock()`;
+  return rows[0] || null;
+}
+
+export async function markMissedSlots() {
+  const sql = getSql();
+  await sql`select mark_missed_slots()`;
+}
+
+export async function submitSlotReport(payload) {
+  const sql = getSql();
+  const rows = await sql`select submit_slot_report(${payload.id}, ${payload.memberId}, ${payload.workDate}, ${payload.slotId}, ${payload.action}, ${payload.notes}) as status`;
+  return rows[0]?.status || "";
+}
+
+export async function saveMissedExplanation(memberId, reportId, notes) {
+  const sql = getSql();
+  await sql`select save_missed_explanation(${memberId}, ${reportId}, ${notes})`;
+}
+
+export async function adminChangeReport(reportId, action, status, notes, adminName) {
+  const sql = getSql();
+  await sql`select admin_change_report(${reportId}, ${action}, ${status || ""}, ${notes || ""}, ${adminName || "Administrator"})`;
+}
+
+export async function adminSetSlotStatus(payload) {
+  const sql = getSql();
+  await sql`select admin_set_slot_status(${payload.id}, ${payload.memberId}, ${payload.workDate}, ${payload.slotId}, ${payload.status}, ${payload.notes || ""}, ${payload.adminName || "Administrator"})`;
+}
+
 export async function fetchAllData() {
   const sql = getSql();
-  const [companies, teams, members, reports, slots, settings] = await Promise.all([
+  const [companies, teams, members, reports, slots, settings, audit] = await Promise.all([
     safeQuery("companies", () => sql`select id, name, created_at from companies order by name asc`),
     safeQuery("teams", () => sql`select id, company_id, name, created_at from teams order by name asc`),
     safeQuery("members", () => sql`select id, name, phone, role, team_id, added_at from members order by added_at asc`),
-    safeQuery("reports", () => sql`select id, member_id, member_name, title, description, work_date::text as work_date, created_at, phone, weekday, time_slot, status, notes, slot_id, is_extra, updated_at from reports order by created_at desc`),
+    safeQuery("reports", () => sql`select id, member_id, member_name, title, description, work_date::text as work_date, created_at, phone, weekday, time_slot, status, notes, slot_id, is_extra, updated_at, submitted_at, slot_end, minutes_late, flag, unlocked from reports order by created_at desc`),
     safeQuery("timetable", () => sql`select id, employee_key, day, start_time, end_time, task, details, created_at from timetable_slots order by start_time asc, task asc`),
-    safeQuery("settings", () => sql`select key, value from app_settings`)
+    safeQuery("settings", () => sql`select key, value from app_settings`),
+    safeQuery("audit", () => sql`select id, report_id, changed_by, changed_at, field, old_value, new_value from report_audit order by changed_at desc limit 80`)
   ]);
 
   if (!members.length) {
@@ -96,7 +134,16 @@ export async function fetchAllData() {
     members: members.map(mapMember),
     reports: reports.map(mapReport),
     slots: slots.map(mapSlot),
-    settings: settingsMap
+    settings: settingsMap,
+    audit: audit.map(row => ({
+      id: row.id,
+      reportId: row.report_id,
+      changedBy: row.changed_by,
+      changedAt: row.changed_at,
+      field: row.field,
+      oldValue: row.old_value || "",
+      newValue: row.new_value || ""
+    }))
   };
 }
 

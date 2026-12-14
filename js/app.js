@@ -1,10 +1,15 @@
 import {
   fetchAllData,
+  fetchServerClock,
+  markMissedSlots,
+  submitSlotReport,
+  saveMissedExplanation,
+  adminChangeReport,
+  adminSetSlotStatus,
   insertCompany,
   insertTeam,
   insertMember,
   insertReport,
-  upsertSlotReport,
   insertTimetableSlot,
   updateTimetableSlot,
   deleteTimetableSlot,
@@ -15,7 +20,7 @@ import {
   deleteCompany,
   deleteTeam,
   deleteMember
-} from "./db.js?v=tt9";
+} from "./db.js?v=tt11";
 import {
   DAY_OPTIONS,
   formatSlotLabel,
@@ -29,11 +34,13 @@ import {
   SAMPLE_TEMPLATE_CSV,
   timeToMinutes,
   normalizeTime
-} from "./timetable.js?v=tt9";
+} from "./timetable.js?v=tt11";
 
 const SESSION_KEY = "teambuxin_session_v1";
 const ADMIN_FALLBACK = { id: "admin", name: "Administrator", phone: "0000", role: "admin", addedAt: new Date().toISOString() };
-let state = { companies: [], teams: [], members: [], reports: [], slots: [], settings: {} };
+let state = { companies: [], teams: [], members: [], reports: [], slots: [], settings: {}, audit: [] };
+let clockAnchor = null;
+const submittingSlots = new Set();
 let currentUser = null;
 let activeView = "home";
 let orgLevel = "companies";
@@ -46,13 +53,97 @@ const $ = (id) => document.getElementById(id);
 const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 const tz = () => state.settings.timezone || "Asia/Kolkata";
-const today = () => zonedNow(tz()).date;
+
+function serverInstant() {
+  if (!clockAnchor) return null;
+  return new Date(clockAnchor.serverMs + (performance.now() - clockAnchor.perf));
+}
+
+function clockNow() {
+  const instant = serverInstant();
+  return instant ? zonedNow(tz(), instant) : zonedNow(tz());
+}
+
+const today = () => clockNow().date;
+
+async function syncServerClock() {
+  const row = await fetchServerClock();
+  if (!row?.server_now) return;
+  clockAnchor = { serverMs: new Date(row.server_now).getTime(), perf: performance.now() };
+}
+
+function graceMinutes() {
+  const n = Number(state.settings.grace_minutes);
+  return Number.isFinite(n) ? n : 15;
+}
+
+function minReasonLength() {
+  const n = Number(state.settings.min_reason_length);
+  return Number.isFinite(n) ? n : 10;
+}
+
+function cutoffMinutes() {
+  return timeToMinutes(state.settings.cutoff_time || "23:59");
+}
+
+function displayStatus(status) {
+  if (!status || status === "Pending") return "Pending";
+  if (status === "Done") return "Done (On Time)";
+  return status;
+}
+
+function isLockedSubmission(saved) {
+  if (!saved || saved.unlocked) return false;
+  return ["Done", "Not Done", "Done (On Time)", "Done (Late)", "Missed"].includes(saved.status);
+}
+
+function statusTone(status) {
+  const s = displayStatus(status);
+  if (s === "Done (On Time)") return "ontime";
+  if (s === "Done (Late)") return "late";
+  if (s === "Not Done" || s === "Missed") return "bad";
+  return "pending";
+}
+
+function fmtStamp(value) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz(),
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  }).format(new Date(value));
+}
+
+function slotPhase(slot, date, saved, now) {
+  if (saved && isLockedSubmission(saved)) return saved.status === "Missed" ? "MISSED" : "SUBMITTED";
+  if (date < now.date) return "PAST";
+  if (date > now.date) return "UPCOMING";
+  if (now.minuteExact >= cutoffMinutes() && !(saved && saved.unlocked)) return "CUTOFF";
+  if (now.minuteExact < timeToMinutes(slot.start)) return "UPCOMING";
+  if (now.minuteExact < timeToMinutes(slot.end) + graceMinutes()) return "ACTIVE";
+  return "OVERDUE";
+}
+
+function saveErrorMessage(err) {
+  const msg = String(err?.message || err || "");
+  const match = msg.match(/(This task is overdue[^.]*\.|Write a reason[^.]*\.|The end-of-day cutoff[^.]*\.|This slot has not started yet\.|This task was missed[^.]*\.|This task is already submitted and locked\.|Only today can be submitted\.|Choose Done or Not Done\.|This task is not assigned to you\.)/);
+  if (match) return match[1];
+  if (/overdue/i.test(msg)) return "This task is overdue. Write why it was not done on time, then submit.";
+  if (/cutoff/i.test(msg)) return "The end-of-day cutoff has passed. This task is locked.";
+  if (/already submitted/i.test(msg)) return "This task is already submitted and locked.";
+  return "Could not save this slot. Check your connection and try again.";
+}
 
 function readSession() {
   try {
     const raw = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
     if (!raw || !raw.userId) return null;
-    const view = ["home", "reports", "company", "timetables", "myTimetable"].includes(raw.view) ? raw.view : "home";
+    const view = ["home", "reports", "company", "timetables", "myTimetable", "settings"].includes(raw.view) ? raw.view : "home";
     return {
       userId: String(raw.userId),
       view,
@@ -165,6 +256,16 @@ function syncProfileUI() {
 }
 
 async function refreshFromNeon() {
+  try {
+    await markMissedSlots();
+  } catch (err) {
+    console.error(err);
+  }
+  try {
+    await syncServerClock();
+  } catch (err) {
+    console.error(err);
+  }
   const data = await fetchAllData();
   state.companies = data.companies;
   state.teams = data.teams;
@@ -172,6 +273,7 @@ async function refreshFromNeon() {
   state.reports = data.reports;
   state.slots = data.slots || [];
   state.settings = data.settings || {};
+  state.audit = data.audit || [];
 }
 
 function restoreOrgState(session) {
@@ -199,7 +301,7 @@ function login(id, view = "home", session = null) {
   currentUser = allPeople().find(p => p.id === id);
   if (!currentUser) return false;
   let allowedView = view;
-  if (currentUser.role !== "admin" && (view === "company" || view === "timetables")) allowedView = "home";
+  if (currentUser.role !== "admin" && (view === "company" || view === "timetables" || view === "settings")) allowedView = "home";
   if (currentUser.role === "admin" && view === "myTimetable") allowedView = "home";
   document.body.classList.toggle("is-admin", currentUser.role === "admin");
   syncProfileUI();
@@ -240,7 +342,7 @@ function closeProfileSheet() {
 }
 
 function showView(view) {
-  if ((view === "company" || view === "timetables") && currentUser?.role !== "admin") view = "home";
+  if ((view === "company" || view === "timetables" || view === "settings") && currentUser?.role !== "admin") view = "home";
   if (view === "myTimetable" && currentUser?.role === "admin") view = "home";
   if (view === "myTimetable" && !$(view + "View")) view = "home";
   if (view === "team") view = "company";
@@ -249,7 +351,7 @@ function showView(view) {
   document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
   $(view + "View").classList.remove("hidden");
   document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.view === view));
-  const titles = { home: "Overview", reports: "Work reports", company: "Companies", timetables: "Timetables", myTimetable: "View Timetable" };
+  const titles = { home: "Overview", reports: "Work reports", company: "Companies", timetables: "Timetables", myTimetable: "View Timetable", settings: "Settings" };
   $("pageTitle").textContent = titles[view] || "Overview";
   $("topEyebrow").textContent = currentUser?.role === "admin" ? "ADMIN WORKSPACE" : "TEAM WORKSPACE";
   closeProfileSheet();
@@ -259,6 +361,7 @@ function showView(view) {
   if (view === "timetables") renderTimetableAdmin();
   if (view === "home") renderHome();
   if (view === "myTimetable") renderMyTimetable();
+  if (view === "settings") renderSettings();
 }
 
 function visibleReports() {
@@ -373,7 +476,7 @@ function renderMemberTimetable() {
   const dateInput = $("timetableDate");
   if (!dateInput.value) dateInput.value = today();
   const date = dateInput.value;
-  const now = zonedNow(tz());
+  const now = clockNow();
   const weekday = weekdayForDate(date, tz());
   const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   if ($("homeTimetableDays")) {
@@ -383,8 +486,6 @@ function renderMemberTimetable() {
   }
   const slots = slotsForMemberDay(state.slots, currentUser.name, weekday);
   const isToday = date === now.date;
-  const isPastDay = date < now.date;
-  const locked = isPastDay || date > now.date ? isPastDay : false;
   const canEditDay = date === now.date;
 
   $("timetableDayLabel").textContent = weekday + " · " + fmtDate(date) + (canEditDay ? "" : " · Read only");
@@ -398,37 +499,111 @@ function renderMemberTimetable() {
 
   $("timetableRest").classList.add("hidden");
   $("timetableProgressWrap").classList.remove("hidden");
-  const doneCount = slots.filter(s => findSlotReport(currentUser.id, date, s)?.status === "Done").length;
+  const doneCount = slots.filter(s => {
+    const st = findSlotReport(currentUser.id, date, s)?.status;
+    return st === "Done" || st === "Done (On Time)" || st === "Done (Late)";
+  }).length;
   $("timetableProgressLabel").textContent = doneCount + " of " + slots.length + " done";
   $("timetableProgressFill").style.width = Math.round((doneCount / slots.length) * 100) + "%";
 
-  $("timetableList").innerHTML = slots.map(slot => {
-    const key = slotKey(slot);
+  const ordered = slots.map(slot => {
     const saved = findSlotReport(currentUser.id, date, slot);
+    return { slot, saved, phase: slotPhase(slot, date, saved, now) };
+  }).sort((a, b) => {
+    const aOver = isToday && a.phase === "OVERDUE" ? 0 : 1;
+    const bOver = isToday && b.phase === "OVERDUE" ? 0 : 1;
+    if (aOver !== bOver) return aOver - bOver;
+    return timeToMinutes(a.slot.start) - timeToMinutes(b.slot.start);
+  });
+
+  $("timetableList").innerHTML = ordered.map(({ slot, saved, phase }) => {
+    const key = slotKey(slot);
     const draft = slotDraft[date + "|" + key] || {};
-    const status = draft.status || saved?.status || "";
-    const notes = draft.notes ?? saved?.notes ?? "";
+    const status = draft.status || "";
+    const missedNote = saved && saved.status === "Missed" && saved.notes && saved.notes !== "Missed" ? saved.notes : "";
+    const notes = draft.notes ?? missedNote ?? "";
     const startM = timeToMinutes(slot.start);
     const endM = timeToMinutes(slot.end);
     const isCurrent = isToday && now.minutes >= startM && now.minutes < endM;
-    const isFuture = isToday && now.minutes < startM;
-    const disabled = !canEditDay || isFuture;
-    const cls = ["tt-row", isCurrent ? "current" : "", isFuture ? "future" : "", status === "Done" ? "done" : "", status === "Not Done" ? "notdone" : ""].join(" ");
+    const title = saved?.title || slot.task;
+    const reasonReady = String(notes || "").trim().length >= minReasonLength();
+    const unlocked = !!(saved && saved.unlocked);
+    const cls = [
+      "tt-row",
+      isCurrent ? "current" : "",
+      phase === "UPCOMING" ? "future" : "",
+      phase === "OVERDUE" ? "overdue" : "",
+      phase === "MISSED" || phase === "CUTOFF" ? "missed" : "",
+      displayStatus(saved?.status) === "Done (On Time)" ? "done" : "",
+      saved?.status === "Not Done" || saved?.status === "Missed" ? "notdone" : "",
+      displayStatus(saved?.status) === "Done (Late)" ? "late" : ""
+    ].join(" ");
+
+    if (phase === "SUBMITTED" || (phase === "MISSED" && date < now.date && false)) {
+      return submittedRow(slot, saved, title, key, cls);
+    }
+    if (phase === "SUBMITTED") return submittedRow(slot, saved, title, key, cls);
+
+    if (phase === "MISSED") {
+      return '<div class="' + cls + '" data-slot-key="' + esc(key) + '">' +
+        '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + "</div>" +
+        "<h4>" + esc(title) + "</h4>" +
+        '<p class="desc">' + esc(slot.details || "") + "</p>" +
+        '<span class="status-pill bad">Missed</span>' +
+        (saved?.submittedAt ? '<p class="muted">Locked at cutoff.</p>' : '<p class="muted">This task was missed and is locked.</p>') +
+        '<textarea data-notes maxlength="1000" placeholder="Optional explanation for the admin">' + esc(notes) + "</textarea>" +
+        '<button type="button" class="outline full" data-explain-missed="' + esc(saved?.id || "") + '">Save explanation</button>' +
+        "</div>";
+    }
+
+    if (phase === "PAST" || phase === "CUTOFF" || (!canEditDay && phase !== "UPCOMING")) {
+      const shown = saved ? displayStatus(saved.status) : (date < now.date ? "Pending" : "Pending");
+      return '<div class="' + cls + '" data-slot-key="' + esc(key) + '">' +
+        '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + "</div>" +
+        "<h4>" + esc(title) + "</h4>" +
+        '<p class="desc">' + esc(slot.details || "") + "</p>" +
+        '<span class="status-pill ' + statusTone(shown) + '">' + esc(shown) + "</span>" +
+        '<p class="muted">' + (phase === "CUTOFF" ? "The end-of-day cutoff has passed. This task is locked." : "This day is read only.") + "</p>" +
+        "</div>";
+    }
+
+    const upcoming = phase === "UPCOMING";
+    const overdue = phase === "OVERDUE";
+    const doneDisabled = upcoming || (overdue && !reasonReady);
+    const notDoneDisabled = upcoming;
+    const submitDisabled = upcoming || (overdue && !reasonReady);
     return '<div class="' + cls + '" data-slot-key="' + esc(key) + '">' +
-      '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + (isCurrent ? " · Now" : "") + "</div>" +
-      "<h4>" + esc(slot.task) + "</h4>" +
+      '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + (isCurrent ? " · Now" : "") + (overdue ? " · Overdue" : "") + (upcoming ? " · Upcoming" : "") + "</div>" +
+      "<h4>" + esc(unlocked ? title : slot.task) + "</h4>" +
       '<p class="desc">' + esc(slot.details || "") + "</p>" +
-      (saved ? '<span class="status-pill ' + (saved.status === "Done" ? "done" : "notdone") + '">' + esc(saved.status) + "</span>" : "") +
+      (unlocked ? '<p class="muted">An administrator unlocked this task. You can submit it again.</p>' : "") +
+      (overdue ? '<p class="overdue-msg">This task is overdue. Write why it was not done on time, then submit.</p>' : "") +
+      (overdue ? '<textarea data-notes maxlength="1000" placeholder="Reason required, at least ' + minReasonLength() + ' characters">' + esc(notes) + "</textarea>" : "") +
       '<div class="tt-actions">' +
-      '<button type="button" class="btn-done' + (status === "Done" ? " active" : "") + '" data-status="Done" ' + (disabled ? "disabled" : "") + ">Done</button>" +
-      '<button type="button" class="btn-notdone' + (status === "Not Done" ? " active" : "") + '" data-status="Not Done" ' + (disabled ? "disabled" : "") + ">Not Done</button>" +
+      '<button type="button" class="btn-done' + (status === "Done" ? " active" : "") + '" data-status="Done" ' + (doneDisabled ? "disabled" : "") + ">Done</button>" +
+      '<button type="button" class="btn-notdone' + (status === "Not Done" ? " active" : "") + '" data-status="Not Done" ' + (notDoneDisabled ? "disabled" : "") + ">Not Done</button>" +
       "</div>" +
-      '<textarea data-notes maxlength="1000" placeholder="' + (status === "Not Done" ? "Note required for Not Done" : "Notes") + '" ' + (disabled ? "disabled" : "") + ">" + esc(notes) + "</textarea>" +
-      '<button type="button" class="primary full" data-submit-slot="' + esc(slot.id) + '" ' + (disabled ? "disabled" : "") + ">" + (saved ? "Update" : "Submit") + "</button>" +
-      (disabled && isFuture ? '<p class="muted">Available when this slot starts.</p>' : "") +
-      (locked || !canEditDay ? '<p class="muted">This day is locked.</p>' : "") +
+      (overdue ? "" : '<textarea data-notes maxlength="1000" placeholder="' + (status === "Not Done" ? "Reason required, at least " + minReasonLength() + " characters" : "Notes (optional for Done)") + '" ' + (upcoming ? "disabled" : "") + ">" + esc(notes) + "</textarea>") +
+      '<button type="button" class="primary full" data-submit-slot="' + esc(slot.id) + '" ' + (submitDisabled ? "disabled" : "") + ">Submit</button>" +
+      (upcoming ? '<p class="muted">This task has not started. Done and Not Done are locked.</p>' : "") +
+      (phase === "ACTIVE" ? '<p class="muted">You can submit this task now.</p>' : "") +
       "</div>";
   }).join("");
+}
+
+function submittedRow(slot, saved, title, key, cls) {
+  const shown = displayStatus(saved?.status);
+  return '<div class="' + cls + '" data-slot-key="' + esc(key) + '">' +
+    '<div class="tt-time">' + esc(formatSlotLabel(slot.start, slot.end)) + "</div>" +
+    "<h4>" + esc(title) + "</h4>" +
+    '<p class="desc">' + esc(slot.details || "") + "</p>" +
+    '<span class="status-pill ' + statusTone(shown) + '">' + esc(shown) + "</span>" +
+    (saved?.notes ? '<p class="desc">' + esc(saved.notes) + "</p>" : "") +
+    '<p class="muted">Submitted ' + esc(fmtStamp(saved?.submittedAt || saved?.updatedAt || saved?.createdAt)) + "</p>" +
+    (saved?.minutesLate !== "" && saved?.minutesLate != null ? '<p class="muted">' + esc(String(saved.minutesLate)) + " minutes late</p>" : "") +
+    (saved?.flag ? '<p class="muted">' + esc(saved.flag) + "</p>" : "") +
+    '<p class="muted">This task is locked. Only an administrator can unlock it.</p>' +
+    "</div>";
 }
 
 function renderHome() {
@@ -440,11 +615,7 @@ function renderHome() {
     currentUser.role === "admin"
       ? "Manage companies, teams, timetables, and daily work reports."
       : "Complete today's timetable and keep your progress up to date.";
-  $("todayLabel").textContent = new Date().toLocaleDateString(undefined, {
-    weekday: "short",
-    day: "numeric",
-    month: "short"
-  });
+  $("todayLabel").textContent = fmtDate(today());
   $("workFormTitle").textContent = currentUser.role === "member" ? "Add extra task" : "Submit daily work";
   renderStats();
   renderMemberTimetable();
@@ -454,20 +625,102 @@ function renderHome() {
 function adminDayRows(date, member) {
   const weekday = weekdayForDate(date, tz());
   const slots = slotsForMemberDay(state.slots, member.name, weekday);
-  return slots.map(slot => {
+  const rows = slots.map(slot => {
     const saved = findSlotReport(member.id, date, slot);
+    const status = saved ? displayStatus(saved.status) : "Pending";
     return {
       date,
       member,
+      memberId: member.id,
       weekday,
       timeSlot: formatSlotLabel(slot.start, slot.end),
       timeKey: slotKey(slot),
+      slotId: slot.id,
+      reportId: saved?.id || "",
       title: saved?.title || slot.task,
-      status: saved?.status || "Pending",
-      notes: saved?.notes || "",
-      submittedAt: saved ? (saved.updatedAt || saved.createdAt) : "",
+      status,
+      notes: saved?.status === "Missed" && saved?.notes === "Missed" ? "" : (saved?.notes || ""),
+      slotEnd: format12h(saved?.slotEnd || slot.end),
+      submittedAt: saved?.submittedAt || (saved && saved.status !== "Missed" ? (saved.updatedAt || saved.createdAt) : ""),
+      minutesLate: saved && saved.minutesLate !== "" && saved.minutesLate != null ? saved.minutesLate : "",
+      flag: saved?.flag || "",
+      unlocked: !!saved?.unlocked,
+      phone: member.phone,
       extra: false
     };
+  });
+  const keys = new Set(rows.map(r => r.timeKey));
+  state.reports.filter(r => r.memberId === member.id && r.workDate === date && r.timeSlot && !r.isExtra && !keys.has(r.timeSlot)).forEach(saved => {
+    rows.push({
+      date,
+      member,
+      memberId: member.id,
+      weekday: saved.weekday || weekday,
+      timeSlot: saved.timeSlot,
+      timeKey: saved.timeSlot,
+      slotId: saved.slotId || "",
+      reportId: saved.id,
+      title: saved.title,
+      status: displayStatus(saved.status),
+      notes: saved.status === "Missed" && saved.notes === "Missed" ? "" : (saved.notes || ""),
+      slotEnd: saved.slotEnd ? format12h(saved.slotEnd) : "",
+      submittedAt: saved.submittedAt || saved.updatedAt || saved.createdAt,
+      minutesLate: saved.minutesLate,
+      flag: saved.flag || "",
+      unlocked: !!saved.unlocked,
+      phone: member.phone,
+      extra: false
+    });
+  });
+  return rows;
+}
+
+function weekDates(dateStr) {
+  const order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const idx = Math.max(0, order.indexOf(weekdayForDate(dateStr, tz())));
+  const start = new Date(dateStr + "T12:00:00Z");
+  start.setUTCDate(start.getUTCDate() - idx);
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(start);
+    d.setUTCDate(start.getUTCDate() + i);
+    return d.toISOString().slice(0, 10);
+  });
+}
+
+function summarizeRows(rows) {
+  const total = rows.length;
+  const onTime = rows.filter(r => r.status === "Done (On Time)").length;
+  const late = rows.filter(r => r.status === "Done (Late)").length;
+  const notDone = rows.filter(r => r.status === "Not Done").length;
+  const missed = rows.filter(r => r.status === "Missed" && !String(r.flag || "").includes("Excused")).length;
+  return {
+    onTimePct: total ? Math.round((onTime / total) * 100) : 0,
+    late,
+    notDone,
+    missed,
+    total
+  };
+}
+
+function rowIsFlagged(row) {
+  return row.status === "Done (Late)" || row.status === "Missed" || String(row.flag || "").includes("Bulk submitted");
+}
+
+function adminFilteredRows() {
+  const date = $("filterDate").value;
+  const emp = $("filterEmployee").value;
+  const status = $("filterStatus")?.value || "";
+  const flaggedOnly = !!$("filterFlagged")?.checked;
+  const members = emp ? companyMembersOnly().filter(m => m.id === emp) : companyMembersOnly();
+  const dates = date ? [date] : [...new Set(state.reports.map(r => r.workDate).concat([today()]))].sort();
+  const rows = [];
+  for (const d of dates) {
+    for (const m of members) rows.push(...adminDayRows(d, m));
+  }
+  return rows.filter(r => {
+    if (status && r.status !== status) return false;
+    if (flaggedOnly && !rowIsFlagged(r)) return false;
+    return true;
   });
 }
 
@@ -481,48 +734,65 @@ function renderReports() {
   if (currentUser.role === "admin") {
     const reportDate = date || today();
     const members = emp ? companyMembersOnly().filter(m => m.id === emp) : companyMembersOnly();
-    const pendingRows = [];
+    const statusFilter = $("filterStatus")?.value || "";
+    const flaggedOnly = !!$("filterFlagged")?.checked;
     const completion = members.map(m => {
-      const rows = adminDayRows(reportDate, m);
-      rows.forEach(r => {
-        if (r.status === "Pending") pendingRows.push(r);
-      });
-      const done = rows.filter(r => r.status === "Done").length;
-      const pct = rows.length ? Math.round((done / rows.length) * 100) : 0;
-      return { member: m, done, total: rows.length, pct };
+      const day = summarizeRows(adminDayRows(reportDate, m));
+      const weekRows = weekDates(reportDate).flatMap(d => adminDayRows(d, m));
+      const week = summarizeRows(weekRows);
+      return { member: m, day, week };
     });
     $("completionList").innerHTML = completion.map(c =>
-      '<div class="item-card completion-card"><b>' + esc(c.member.name) + "</b><small>" +
-      c.done + " of " + c.total + " done · " + c.pct + "% on " + fmtDate(reportDate) + "</small></div>"
+      '<div class="item-card completion-card"><b>' + esc(c.member.name) + "</b>" +
+      "<small>Day " + fmtDate(reportDate) + ": " + c.day.onTimePct + "% on time · " + c.day.late + " late · " + c.day.notDone + " not done · " + c.day.missed + " missed</small>" +
+      "<small>Week: " + c.week.onTimePct + "% on time · " + c.week.late + " late · " + c.week.notDone + " not done · " + c.week.missed + " missed</small></div>"
     ).join("");
 
+    const shown = adminFilteredRows().filter(r => !date || r.date === date);
+    const groups = members.map(m => {
+      const rows = shown.filter(r => r.memberId === m.id && (!date || r.date === reportDate || !date));
+      return { member: m, rows: rows.filter(r => (!statusFilter || r.status === statusFilter) && (!flaggedOnly || rowIsFlagged(r))) };
+    }).filter(g => g.rows.length);
+
+    const cards = groups.map(g =>
+      '<div class="daily-group"><h3>' + esc(g.member.name) + "</h3>" +
+      g.rows.map(r => {
+        const tone = statusTone(r.status);
+        return '<div class="item-card tone-' + tone + '"><b>' + esc(r.title) + "</b>" +
+          '<span class="desc">' + esc(r.timeSlot) + " · ends " + esc(r.slotEnd) + "</span>" +
+          (r.notes ? '<span class="desc">' + esc(r.notes) + "</span>" : "") +
+          '<div class="item-meta"><span>' + esc(r.member.name) + "</span>" +
+          '<span class="status-pill ' + tone + '">' + esc(r.status) + "</span>" +
+          "<span>" + fmtDate(r.date) + "</span>" +
+          (r.submittedAt ? "<span>Clicked " + esc(fmtStamp(r.submittedAt)) + "</span>" : "<span>Not submitted</span>") +
+          (r.minutesLate !== "" && r.minutesLate != null ? "<span>" + esc(String(r.minutesLate)) + " min late</span>" : "") +
+          (r.flag ? "<span>" + esc(r.flag) + "</span>" : "") +
+          (r.unlocked ? "<span>Unlocked</span>" : "") +
+          "</div>" +
+          '<div class="row-actions">' +
+          (r.reportId ? '<button type="button" class="outline" data-admin-unlock="' + esc(r.reportId) + '">Unlock</button>' : "") +
+          '<button type="button" class="outline" data-admin-edit="' + esc(r.reportId) + '" data-member="' + esc(r.memberId) + '" data-date="' + esc(r.date) + '" data-slot="' + esc(r.slotId) + '" data-status="' + esc(r.status) + '">Edit status</button>' +
+          (r.status === "Missed" && r.reportId ? '<button type="button" class="outline" data-admin-excuse="' + esc(r.reportId) + '">Excuse</button>' : "") +
+          "</div></div>";
+      }).join("") + "</div>"
+    );
+
     const extras = list.filter(r => r.isExtra || !r.timeSlot);
-    const submittedSlots = list.filter(r => r.timeSlot && !r.isExtra);
-    const cards = [
-      ...pendingRows.map(r =>
-        '<div class="item-card pending"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.timeSlot) +
-        '</span><div class="item-meta"><span>' + esc(r.member.name) + "</span><span class=\"status-pill pending\">Pending</span><span>" +
-        fmtDate(r.date) + "</span></div></div>"
-      ),
-      ...submittedSlots.map(r => {
-        const member = state.members.find(m => m.id === r.memberId);
-        const org = member ? memberOrgLabel(member) : "";
-        const cls = r.status === "Not Done" ? " notdone" : "";
-        return '<div class="item-card' + cls + '"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.notes || r.description) +
-          '</span><div class="item-meta"><span>' + esc(r.memberName) + "</span>" +
-          (org ? "<span>" + esc(org) + "</span>" : "") +
-          '<span class="status-pill ' + (r.status === "Done" ? "done" : "notdone") + '">' + esc(r.status || "Done") + "</span>" +
-          "<span>" + esc(r.timeSlot) + "</span><span>" + fmtDate(r.workDate) + "</span><span>" + fmtTime(r.updatedAt || r.createdAt) + "</span></div></div>";
-      }),
-      ...extras.map(r => {
-        const member = state.members.find(m => m.id === r.memberId);
-        const org = member ? memberOrgLabel(member) : "";
-        return '<div class="item-card"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.description) +
-          '</span><div class="item-meta"><span>' + esc(r.memberName) + "</span>" +
-          (org ? "<span>" + esc(org) + "</span>" : "") +
-          "<span>Extra task</span><span>" + fmtDate(r.workDate) + "</span><span>" + fmtTime(r.createdAt) + "</span></div></div>";
-      })
-    ];
+    extras.forEach(r => {
+      cards.push('<div class="item-card"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.description) +
+        '</span><div class="item-meta"><span>' + esc(r.memberName) + "</span><span>Extra task</span><span>" +
+        fmtDate(r.workDate) + "</span><span>" + fmtTime(r.createdAt) + "</span></div></div>");
+    });
+
+    if ($("auditList")) {
+      $("auditList").innerHTML = (state.audit || []).length
+        ? state.audit.map(a =>
+            '<div class="item-card"><b>' + esc(a.changedBy) + "</b><small>" + esc(a.field) + ": " +
+            esc(a.oldValue || "—") + " → " + esc(a.newValue || "—") + "</small><small>" + esc(fmtStamp(a.changedAt)) + "</small></div>"
+          ).join("")
+        : '<p class="muted">No admin changes yet.</p>';
+    }
+
     $("reportsList").innerHTML = cards.join("");
     $("emptyReports").classList.toggle("hidden", cards.length > 0);
     $("reportsList").classList.toggle("hidden", !cards.length);
@@ -715,6 +985,21 @@ function renderAll() {
   if (activeView === "company") renderOrg();
   if (activeView === "timetables") renderTimetableAdmin();
   if (activeView === "myTimetable") renderMyTimetable();
+  if (activeView === "settings") renderSettings();
+}
+
+function renderSettings() {
+  if (currentUser?.role !== "admin" || !$("settingsForm")) return;
+  fillTimezoneSelect();
+  if ($("settingsTimezone")) {
+    $("settingsTimezone").innerHTML = $("timezoneSelect") ? $("timezoneSelect").innerHTML : "";
+    $("settingsTimezone").value = tz();
+  }
+  $("settingGrace").value = state.settings.grace_minutes || "15";
+  $("settingCutoff").value = state.settings.cutoff_time || "23:59";
+  $("settingReason").value = state.settings.min_reason_length || "10";
+  $("settingBulk").value = state.settings.bulk_threshold || "4";
+  $("settingBulkWindow").value = state.settings.bulk_window_minutes || "3";
 }
 
 function refreshEmployeeFilter() {
@@ -736,34 +1021,39 @@ function downloadBlob(filename, blob) {
 }
 
 function exportCSV() {
-  const date = $("filterDate").value || today();
+  const date = $("filterDate").value;
   const emp = $("filterEmployee").value;
   const members = currentUser.role === "admin"
     ? (emp ? companyMembersOnly().filter(m => m.id === emp) : companyMembersOnly())
     : [currentUser];
-  const rows = [["Date", "Employee name", "Phone", "Weekday", "Time slot", "Task title", "Status", "Notes", "Submitted at"]];
+  const rows = [["Date", "Employee name", "Phone", "Weekday", "Time slot", "Task title", "Status", "Reason / Notes", "Slot end time", "Submitted at (full date and time)", "Minutes late", "Flag"]];
+  const exported = currentUser.role === "admin"
+    ? adminFilteredRows()
+    : members.flatMap(m => (date ? [date] : [...new Set(state.reports.map(r => r.workDate).concat([today()]))]).flatMap(d => adminDayRows(d, m)));
+
+  for (const r of exported) {
+    rows.push([
+      r.date,
+      r.member.name,
+      r.phone || r.member.phone,
+      r.weekday,
+      r.timeSlot,
+      r.title,
+      r.status,
+      r.notes,
+      r.slotEnd,
+      r.submittedAt ? fmtStamp(r.submittedAt) : "",
+      r.minutesLate === "" || r.minutesLate == null ? "" : r.minutesLate,
+      r.flag || ""
+    ]);
+  }
 
   for (const m of members) {
-    const dayRows = adminDayRows(date, m);
-    for (const r of dayRows) {
-      rows.push([
-        r.date,
-        m.name,
-        m.phone,
-        r.weekday,
-        r.timeSlot,
-        r.title,
-        r.status,
-        r.notes,
-        r.submittedAt ? new Date(r.submittedAt).toLocaleString() : ""
-      ]);
-    }
-    const extras = state.reports.filter(rep =>
+    const extraList = state.reports.filter(rep =>
       rep.memberId === m.id &&
       (rep.isExtra || !rep.timeSlot) &&
-      (!$("filterDate").value || rep.workDate === $("filterDate").value)
+      (!date || rep.workDate === date)
     );
-    const extraList = $("filterDate").value ? extras : state.reports.filter(rep => rep.memberId === m.id && (rep.isExtra || !rep.timeSlot));
     for (const r of extraList) {
       rows.push([
         r.workDate,
@@ -774,7 +1064,10 @@ function exportCSV() {
         r.title,
         r.status || "Done",
         r.notes || r.description,
-        new Date(r.updatedAt || r.createdAt).toLocaleString()
+        "",
+        fmtStamp(r.submittedAt || r.updatedAt || r.createdAt),
+        "",
+        r.flag || ""
       ]);
     }
   }
@@ -884,6 +1177,19 @@ $("myTimetableDays")?.addEventListener("click", e => {
   renderMyTimetable();
 });
 
+$("timetableList")?.addEventListener("input", e => {
+  const row = e.target.closest(".tt-row");
+  if (!row || !e.target.matches("[data-notes]")) return;
+  const draftKey = $("timetableDate").value + "|" + row.dataset.slotKey;
+  slotDraft[draftKey] = { ...(slotDraft[draftKey] || {}), notes: e.target.value };
+  if (!row.classList.contains("overdue")) return;
+  const ready = e.target.value.trim().length >= minReasonLength();
+  const doneBtn = row.querySelector("[data-status='Done']");
+  const submitBtn = row.querySelector("[data-submit-slot]");
+  if (doneBtn) doneBtn.disabled = !ready;
+  if (submitBtn) submitBtn.disabled = !ready;
+});
+
 $("timetableList")?.addEventListener("click", async e => {
   const row = e.target.closest(".tt-row");
   if (!row) return;
@@ -891,49 +1197,144 @@ $("timetableList")?.addEventListener("click", async e => {
   const date = $("timetableDate").value;
   const draftKey = date + "|" + key;
   if (e.target.dataset.status) {
+    if (e.target.disabled) return;
     slotDraft[draftKey] = { ...(slotDraft[draftKey] || {}), status: e.target.dataset.status };
     const notesEl = row.querySelector("[data-notes]");
-    slotDraft[draftKey].notes = notesEl.value;
+    if (notesEl) slotDraft[draftKey].notes = notesEl.value;
     renderMemberTimetable();
+    return;
+  }
+  const explainId = e.target.dataset.explainMissed;
+  if (explainId) {
+    try {
+      await saveMissedExplanation(currentUser.id, explainId, row.querySelector("[data-notes]")?.value || "");
+      await refreshFromNeon();
+      renderAll();
+      toast("Explanation saved.");
+    } catch (err) {
+      console.error(err);
+      toast("Could not save the explanation. Check your connection and try again.");
+    }
     return;
   }
   const submitId = e.target.dataset.submitSlot;
   if (!submitId) return;
+  if (submittingSlots.has(draftKey)) return;
   if (date !== today()) return toast("Only today can be submitted.");
   const weekday = weekdayForDate(date, tz());
   const slot = slotsForMemberDay(state.slots, currentUser.name, weekday).find(s => s.id === submitId);
   if (!slot) return;
-  const now = zonedNow(tz());
-  if (now.minutes < timeToMinutes(slot.start)) return toast("This slot has not started yet.");
-  const status = slotDraft[draftKey]?.status || findSlotReport(currentUser.id, date, slot)?.status;
+  const saved = findSlotReport(currentUser.id, date, slot);
+  const phase = slotPhase(slot, date, saved, clockNow());
+  const status = slotDraft[draftKey]?.status || "";
   const notes = (row.querySelector("[data-notes]")?.value || "").trim();
+  if (phase === "UPCOMING") return toast("This slot has not started yet.");
+  if (phase === "CUTOFF" || phase === "MISSED" || phase === "PAST") return toast("This task is locked.");
+  if (phase === "SUBMITTED") return toast("This task is already submitted and locked.");
   if (!status) return toast("Choose Done or Not Done.");
-  if (status === "Not Done" && !notes) return toast("Please add a note when marking Not Done.");
+  if ((phase === "OVERDUE" || status === "Not Done") && notes.length < minReasonLength()) {
+    return toast(phase === "OVERDUE"
+      ? "This task is overdue. Write why it was not done on time, then submit."
+      : "Write a reason of at least " + minReasonLength() + " characters when marking Not Done.");
+  }
+  submittingSlots.add(draftKey);
+  e.target.disabled = true;
   try {
-    await upsertSlotReport({
+    await syncServerClock();
+    const statusSaved = await submitSlotReport({
       id: newId(),
       memberId: currentUser.id,
-      memberName: currentUser.name,
-      title: slot.task,
-      description: notes || status,
       workDate: date,
-      createdAt: new Date().toISOString(),
-      phone: currentUser.phone,
-      weekday,
-      timeSlot: slotKey(slot),
-      status,
-      notes,
       slotId: slot.id,
-      isExtra: false,
-      updatedAt: new Date().toISOString()
+      action: status,
+      notes
     });
     delete slotDraft[draftKey];
     await refreshFromNeon();
     renderAll();
-    toast("Saved.");
+    toast(statusSaved ? "Saved as " + statusSaved + "." : "Saved.");
   } catch (err) {
     console.error(err);
-    toast("Could not save this slot. Please try again.");
+    toast(saveErrorMessage(err));
+    e.target.disabled = false;
+  } finally {
+    submittingSlots.delete(draftKey);
+  }
+});
+
+$("reportsList")?.addEventListener("click", async e => {
+  if (currentUser?.role !== "admin") return;
+  const unlockId = e.target.dataset.adminUnlock;
+  const excuseId = e.target.dataset.adminExcuse;
+  const editBtn = e.target.closest("[data-admin-edit]");
+  try {
+    if (unlockId) {
+      await adminChangeReport(unlockId, "unlock", "", "", currentUser.name);
+      await refreshFromNeon();
+      renderReports();
+      toast("Slot unlocked.");
+      return;
+    }
+    if (excuseId) {
+      await adminChangeReport(excuseId, "excuse", "", "", currentUser.name);
+      await refreshFromNeon();
+      renderReports();
+      toast("Missed slot excused.");
+      return;
+    }
+    if (editBtn) {
+      const next = prompt("New status: Done (On Time), Done (Late), Not Done, Missed, or Pending", editBtn.dataset.status || "Pending");
+      if (!next) return;
+      const status = next.trim();
+      if (!["Done (On Time)", "Done (Late)", "Not Done", "Missed", "Pending"].includes(status)) {
+        return toast("Use Done (On Time), Done (Late), Not Done, Missed, or Pending.");
+      }
+      if (editBtn.dataset.adminEdit) {
+        const current = state.reports.find(r => r.id === editBtn.dataset.adminEdit);
+        await adminChangeReport(editBtn.dataset.adminEdit, "edit", status, current?.notes || "", currentUser.name);
+      } else {
+        await adminSetSlotStatus({
+          id: newId(),
+          memberId: editBtn.dataset.member,
+          workDate: editBtn.dataset.date,
+          slotId: editBtn.dataset.slot,
+          status,
+          notes: "",
+          adminName: currentUser.name
+        });
+      }
+      await refreshFromNeon();
+      renderReports();
+      toast("Status updated.");
+    }
+  } catch (err) {
+    console.error(err);
+    toast("Could not save the admin change.");
+  }
+});
+
+$("settingsForm")?.addEventListener("submit", async e => {
+  e.preventDefault();
+  if (currentUser?.role !== "admin") return;
+  const grace = String(Math.max(0, Number($("settingGrace").value) || 0));
+  const cutoff = $("settingCutoff").value || "23:59";
+  const reason = String(Math.max(1, Number($("settingReason").value) || 10));
+  const bulk = String(Math.max(2, Number($("settingBulk").value) || 4));
+  const windowMins = String(Math.max(1, Number($("settingBulkWindow").value) || 3));
+  const zone = $("settingsTimezone")?.value || tz();
+  try {
+    await saveSetting("grace_minutes", grace);
+    await saveSetting("cutoff_time", cutoff);
+    await saveSetting("min_reason_length", reason);
+    await saveSetting("bulk_threshold", bulk);
+    await saveSetting("bulk_window_minutes", windowMins);
+    await saveTimezone(zone);
+    await refreshFromNeon();
+    renderSettings();
+    toast("Settings saved.");
+  } catch (err) {
+    console.error(err);
+    toast("Could not save settings.");
   }
 });
 
@@ -1369,6 +1770,8 @@ document.querySelectorAll("[data-goto]").forEach(b =>
 $("exportBtn").addEventListener("click", exportCSV);
 $("filterDate").addEventListener("change", renderReports);
 $("filterEmployee").addEventListener("change", renderReports);
+$("filterStatus")?.addEventListener("change", renderReports);
+$("filterFlagged")?.addEventListener("change", renderReports);
 
 async function boot() {
   document.addEventListener("gesturestart", e => e.preventDefault(), { passive: false });
@@ -1401,6 +1804,16 @@ async function boot() {
 }
 
 boot();
-setInterval(() => {
-  if (currentUser?.role === "member" && activeView === "home") renderMemberTimetable();
-}, 60000);
+setInterval(async () => {
+  if (!currentUser) return;
+  try {
+    await syncServerClock();
+  } catch (err) {
+    console.error(err);
+  }
+  if (currentUser.role === "member" && activeView === "home") {
+    const active = document.activeElement;
+    if (active && active.closest && active.closest("#timetableList")) return;
+    renderMemberTimetable();
+  }
+}, 30000);

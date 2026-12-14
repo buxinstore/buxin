@@ -933,6 +933,28 @@ textarea {
 .item-card.notdone { border-color: #fca5a5; background: #fff7f7; }
 .item-card.pending { border-color: #fcd34d; background: #fffbeb; }
 
+.tt-row.overdue { border-color: #fb923c; background: #fff7ed; }
+.tt-row.late { border-color: #fdba74; background: #fff7ed; }
+.tt-row.missed { border-color: #fca5a5; background: #fff1f2; }
+.overdue-msg { color: #c2410c; font-weight: 700; font-size: 14px; margin: 8px 0; }
+.status-pill.ontime { background: #dcfce7; color: #166534; }
+.status-pill.late { background: #ffedd5; color: #9a3412; }
+.status-pill.bad { background: #fee2e2; color: #991b1b; }
+.status-pill.pending { background: #e5e7eb; color: #374151; }
+.item-card.tone-ontime { border-color: #86efac; background: #f0fdf4; }
+.item-card.tone-late { border-color: #fdba74; background: #fff7ed; }
+.item-card.tone-bad { border-color: #fca5a5; background: #fff1f2; }
+.item-card.tone-pending { border-color: #d1d5db; background: #f9fafb; }
+.daily-group { margin-bottom: 16px; }
+.daily-group h3 { margin: 8px 0; font: 700 16px Manrope, sans-serif; }
+.completion-card small { display: block; margin-top: 4px; }
+.flag-filter { display: none; align-items: center; gap: 8px; font-weight: 700; }
+body.is-admin .flag-filter.admin-only { display: flex; }
+body.is-admin .filters select.admin-only { display: block; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.row-actions button { min-height: 44px; }
+.tt-row .primary, .tt-actions button { min-height: 48px; font-size: 16px; }
+
 .upload-modes {
   display: flex;
   flex-direction: column;

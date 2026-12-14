@@ -11,7 +11,7 @@
   <title>TeamBuXin</title>
   <link rel="icon" href="assets/logo.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/logo.png">
-  <link rel="stylesheet" href="css/style.css?v=tt9">
+  <link rel="stylesheet" href="css/style.css?v=tt11">
 </head>
 <body>
   <div class="phone-frame">
@@ -77,6 +77,7 @@
             <div class="admin-home-actions" id="adminHomeActions">
               <button type="button" class="outline" data-goto="reports">Reports</button>
               <button type="button" class="primary" data-goto="timetables">Timetables</button>
+              <button type="button" class="outline" data-goto="settings">Settings</button>
             </div>
             <div class="stack">
               <div class="panel hidden" id="timetablePanel">
@@ -139,11 +140,24 @@
             <div class="filters">
               <input type="date" id="filterDate" aria-label="Filter by date">
               <select id="filterEmployee" class="admin-only" aria-label="Filter by employee"></select>
+              <select id="filterStatus" class="admin-only" aria-label="Filter by status">
+                <option value="">All statuses</option>
+                <option value="Done (On Time)">Done (On Time)</option>
+                <option value="Done (Late)">Done (Late)</option>
+                <option value="Not Done">Not Done</option>
+                <option value="Missed">Missed</option>
+                <option value="Pending">Pending</option>
+              </select>
+              <label class="flag-filter admin-only"><input type="checkbox" id="filterFlagged"> Only flagged</label>
               <button class="outline admin-only" id="exportBtn">↓ Export Excel</button>
               <button class="primary admin-only" type="button" data-goto="timetables">Timetables</button>
             </div>
             <div id="completionList" class="card-list admin-only"></div>
             <div id="reportsList" class="card-list"></div>
+            <div class="panel admin-only" id="auditPanel" style="margin-top:14px">
+              <div class="panel-head"><div><h3>Admin change log</h3><p class="muted">Who changed a slot, when, and the old and new value.</p></div></div>
+              <div id="auditList" class="card-list"></div>
+            </div>
             <div id="emptyReports" class="empty hidden">
               <div>▤</div>
               <b>No reports found</b>
@@ -176,6 +190,28 @@
               <label for="timezoneSelect">Business timezone</label>
               <select id="timezoneSelect"></select>
             </div>
+          </div>
+
+          <div id="settingsView" class="view hidden">
+            <div class="section-intro">
+              <h2>Time rule settings</h2>
+              <p class="muted">These rules use the server clock in the business timezone.</p>
+            </div>
+            <form id="settingsForm" class="panel stack-gap">
+              <label for="settingGrace">Grace period in minutes</label>
+              <input id="settingGrace" type="number" min="0" step="1" required>
+              <label for="settingCutoff">End-of-day cutoff time</label>
+              <input id="settingCutoff" type="time" required>
+              <label for="settingsTimezone">Timezone</label>
+              <select id="settingsTimezone"></select>
+              <label for="settingReason">Minimum reason length</label>
+              <input id="settingReason" type="number" min="1" step="1" required>
+              <label for="settingBulk">Bulk-submission threshold (slots)</label>
+              <input id="settingBulk" type="number" min="2" step="1" required>
+              <label for="settingBulkWindow">Bulk-submission window (minutes)</label>
+              <input id="settingBulkWindow" type="number" min="1" step="1" required>
+              <button class="primary full" type="submit">Save settings</button>
+            </form>
           </div>
 
           <div id="myTimetableView" class="view hidden">
@@ -225,6 +261,10 @@
           <button class="nav-item admin-only" data-view="timetables" type="button">
             <span class="nav-ico" aria-hidden="true">◷</span>
             <span class="nav-label">Timetables</span>
+          </button>
+          <button class="nav-item admin-only" data-view="settings" type="button">
+            <span class="nav-ico" aria-hidden="true">⚙</span>
+            <span class="nav-label">Settings</span>
           </button>
           <button class="nav-item admin-only" data-view="company" type="button">
             <span class="nav-ico" aria-hidden="true">▣</span>
@@ -338,6 +378,6 @@
   <div class="toast" id="toast" role="status"></div>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="js/config.js?v=tt5"></script>
-  <script type="module" src="js/app.js?v=tt9"></script>
+  <script type="module" src="js/app.js?v=tt11"></script>
 </body>
 </html>
