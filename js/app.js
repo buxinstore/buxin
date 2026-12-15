@@ -21,7 +21,7 @@ import {
   deleteCompany,
   deleteTeam,
   deleteMember
-} from "./db.js?v=tt12";
+} from "./db.js?v=tt13";
 import {
   DAY_OPTIONS,
   formatSlotLabel,
@@ -35,7 +35,7 @@ import {
   SAMPLE_TEMPLATE_CSV,
   timeToMinutes,
   normalizeTime
-} from "./timetable.js?v=tt12";
+} from "./timetable.js?v=tt13";
 
 const SESSION_KEY = "teambuxin_session_v1";
 const REPORTS_MODE_KEY = "teambuxin_reports_mode_v1";

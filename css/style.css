@@ -1216,6 +1216,20 @@ body.is-admin .filters button.admin-only {
   align-items: center;
   justify-content: center;
 }
+body.is-admin #completionList.admin-only {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+body.is-admin #reportsExcelWrap.admin-only:not(.hidden) {
+  display: block;
+}
+body.is-admin #reportsPickPrompt.admin-only:not(.hidden) {
+  display: block;
+}
+body.is-admin #auditPanel.admin-only {
+  display: block;
+}
 
 .admin-home-actions {
   display: none;
