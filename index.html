@@ -11,7 +11,7 @@
   <title>TeamBuXin</title>
   <link rel="icon" href="assets/logo.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/logo.png">
-  <link rel="stylesheet" href="css/style.css?v=tt11">
+  <link rel="stylesheet" href="css/style.css?v=tt12">
 </head>
 <body>
   <div class="phone-frame">
@@ -138,6 +138,10 @@
               <p class="muted">Browse submitted daily activities.</p>
             </div>
             <div class="filters">
+              <div class="view-mode-toggle admin-only" role="group" aria-label="Reports display mode">
+                <button type="button" class="mode-btn" id="reportsMobileMode">Mobile</button>
+                <button type="button" class="mode-btn" id="reportsPcMode">PC</button>
+              </div>
               <input type="date" id="filterDate" aria-label="Filter by date">
               <select id="filterEmployee" class="admin-only" aria-label="Filter by employee"></select>
               <select id="filterStatus" class="admin-only" aria-label="Filter by status">
@@ -153,6 +157,14 @@
               <button class="primary admin-only" type="button" data-goto="timetables">Timetables</button>
             </div>
             <div id="completionList" class="card-list admin-only"></div>
+            <div id="reportsPickPrompt" class="empty admin-only hidden">
+              <div>▤</div>
+              <b>Select a member</b>
+              <p>Choose one employee above to open their reports in Excel view.</p>
+            </div>
+            <div id="reportsExcelWrap" class="excel-wrap admin-only hidden">
+              <table class="excel-table" id="reportsExcelTable" aria-label="Member reports spreadsheet"></table>
+            </div>
             <div id="reportsList" class="card-list"></div>
             <div class="panel admin-only" id="auditPanel" style="margin-top:14px">
               <div class="panel-head"><div><h3>Admin change log</h3><p class="muted">Who changed a slot, when, and the old and new value.</p></div></div>
@@ -195,14 +207,14 @@
           <div id="settingsView" class="view hidden">
             <div class="section-intro">
               <h2>Time rule settings</h2>
-              <p class="muted">These rules use the server clock in the business timezone.</p>
+              <p class="muted">These rules use the server clock. Each employee can also have their own timezone under Company.</p>
             </div>
             <form id="settingsForm" class="panel stack-gap">
               <label for="settingGrace">Grace period in minutes</label>
               <input id="settingGrace" type="number" min="0" step="1" required>
               <label for="settingCutoff">End-of-day cutoff time</label>
               <input id="settingCutoff" type="time" required>
-              <label for="settingsTimezone">Timezone</label>
+              <label for="settingsTimezone">Business fallback timezone</label>
               <select id="settingsTimezone"></select>
               <label for="settingReason">Minimum reason length</label>
               <input id="settingReason" type="number" min="1" step="1" required>
@@ -320,6 +332,8 @@
         <input id="memberName" required maxlength="100" placeholder="Enter member name">
         <label for="memberPhone">Phone number</label>
         <input id="memberPhone" required type="tel" inputmode="tel" placeholder="Enter phone number">
+        <label for="memberTimezone">Timezone</label>
+        <select id="memberTimezone" required></select>
         <div class="modal-actions">
           <button type="button" class="outline" data-close="memberModal">Cancel</button>
           <button class="primary" type="submit">Add member</button>
@@ -378,6 +392,6 @@
   <div class="toast" id="toast" role="status"></div>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="js/config.js?v=tt5"></script>
-  <script type="module" src="js/app.js?v=tt11"></script>
+  <script type="module" src="js/app.js?v=tt12"></script>
 </body>
 </html>

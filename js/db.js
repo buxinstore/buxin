@@ -26,6 +26,7 @@ function mapMember(row) {
     phone: row.phone,
     role: row.role,
     teamId: row.team_id || null,
+    timezone: row.timezone || "",
     addedAt: row.added_at
   };
 }
@@ -114,7 +115,7 @@ export async function fetchAllData() {
   const [companies, teams, members, reports, slots, settings, audit] = await Promise.all([
     safeQuery("companies", () => sql`select id, name, created_at from companies order by name asc`),
     safeQuery("teams", () => sql`select id, company_id, name, created_at from teams order by name asc`),
-    safeQuery("members", () => sql`select id, name, phone, role, team_id, added_at from members order by added_at asc`),
+    safeQuery("members", () => sql`select id, name, phone, role, team_id, timezone, added_at from members order by added_at asc`),
     safeQuery("reports", () => sql`select id, member_id, member_name, title, description, work_date::text as work_date, created_at, phone, weekday, time_slot, status, notes, slot_id, is_extra, updated_at, submitted_at, slot_end, minutes_late, flag, unlocked from reports order by created_at desc`),
     safeQuery("timetable", () => sql`select id, employee_key, day, start_time, end_time, task, details, created_at from timetable_slots order by start_time asc, task asc`),
     safeQuery("settings", () => sql`select key, value from app_settings`),
@@ -166,9 +167,14 @@ export async function insertTeam(team) {
 export async function insertMember(member) {
   const sql = getSql();
   await sql`
-    insert into members (id, name, phone, role, team_id, added_at)
-    values (${member.id}, ${member.name}, ${member.phone}, ${member.role}, ${member.teamId}, ${member.addedAt})
+    insert into members (id, name, phone, role, team_id, timezone, added_at)
+    values (${member.id}, ${member.name}, ${member.phone}, ${member.role}, ${member.teamId}, ${member.timezone || "Africa/Banjul"}, ${member.addedAt})
   `;
+}
+
+export async function updateMemberTimezone(memberId, timezone) {
+  const sql = getSql();
+  await sql`update members set timezone = ${timezone || "Africa/Banjul"} where id = ${memberId} and role = ${"member"}`;
 }
 
 export async function insertReport(report) {

@@ -9,6 +9,7 @@ import {
   insertCompany,
   insertTeam,
   insertMember,
+  updateMemberTimezone,
   insertReport,
   insertTimetableSlot,
   updateTimetableSlot,
@@ -20,7 +21,7 @@ import {
   deleteCompany,
   deleteTeam,
   deleteMember
-} from "./db.js?v=tt11";
+} from "./db.js?v=tt12";
 import {
   DAY_OPTIONS,
   formatSlotLabel,
@@ -34,15 +35,19 @@ import {
   SAMPLE_TEMPLATE_CSV,
   timeToMinutes,
   normalizeTime
-} from "./timetable.js?v=tt11";
+} from "./timetable.js?v=tt12";
 
 const SESSION_KEY = "teambuxin_session_v1";
-const ADMIN_FALLBACK = { id: "admin", name: "Administrator", phone: "0000", role: "admin", addedAt: new Date().toISOString() };
+const REPORTS_MODE_KEY = "teambuxin_reports_mode_v1";
+const TIMEZONES = ["Africa/Banjul", "Africa/Dakar", "Asia/Kolkata", "UTC", "Europe/London", "America/New_York"];
+const DEFAULT_TZ = "Africa/Banjul";
+const ADMIN_FALLBACK = { id: "admin", name: "Administrator", phone: "0000", role: "admin", timezone: DEFAULT_TZ, addedAt: new Date().toISOString() };
 let state = { companies: [], teams: [], members: [], reports: [], slots: [], settings: {}, audit: [] };
 let clockAnchor = null;
 const submittingSlots = new Set();
 let currentUser = null;
 let activeView = "home";
+let reportsMode = localStorage.getItem(REPORTS_MODE_KEY) === "pc" ? "pc" : "mobile";
 let orgLevel = "companies";
 let selectedCompanyId = null;
 let selectedTeamId = null;
@@ -52,16 +57,24 @@ const slotDraft = {};
 const $ = (id) => document.getElementById(id);
 const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
-const tz = () => state.settings.timezone || "Asia/Kolkata";
+function memberTimezone(member) {
+  return (member && member.timezone) || state.settings.timezone || DEFAULT_TZ;
+}
+
+const tz = () => {
+  if (currentUser && currentUser.role === "member") return memberTimezone(currentUser);
+  return state.settings.timezone || DEFAULT_TZ;
+};
 
 function serverInstant() {
   if (!clockAnchor) return null;
   return new Date(clockAnchor.serverMs + (performance.now() - clockAnchor.perf));
 }
 
-function clockNow() {
+function clockNow(zone) {
+  const useZone = zone || tz();
   const instant = serverInstant();
-  return instant ? zonedNow(tz(), instant) : zonedNow(tz());
+  return instant ? zonedNow(useZone, instant) : zonedNow(useZone);
 }
 
 const today = () => clockNow().date;
@@ -105,10 +118,10 @@ function statusTone(status) {
   return "pending";
 }
 
-function fmtStamp(value) {
+function fmtStamp(value, zone) {
   if (!value) return "";
   return new Intl.DateTimeFormat("en-GB", {
-    timeZone: tz(),
+    timeZone: zone || tz(),
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -117,6 +130,25 @@ function fmtStamp(value) {
     second: "2-digit",
     hourCycle: "h23"
   }).format(new Date(value));
+}
+
+function timezoneOptionsHtml(selected) {
+  const current = selected || DEFAULT_TZ;
+  const zones = TIMEZONES.slice();
+  if (current && !zones.includes(current)) zones.unshift(current);
+  return zones.map(z => '<option value="' + esc(z) + '"' + (z === current ? " selected" : "") + ">" + esc(z) + "</option>").join("");
+}
+
+function applyReportsMode() {
+  document.body.classList.toggle("pc-mode", reportsMode === "pc" && currentUser?.role === "admin");
+  $("reportsMobileMode")?.classList.toggle("active", reportsMode === "mobile");
+  $("reportsPcMode")?.classList.toggle("active", reportsMode === "pc");
+}
+
+function setReportsMode(mode) {
+  reportsMode = mode === "pc" ? "pc" : "mobile";
+  localStorage.setItem(REPORTS_MODE_KEY, reportsMode);
+  applyReportsMode();
 }
 
 function slotPhase(slot, date, saved, now) {
@@ -274,6 +306,10 @@ async function refreshFromNeon() {
   state.slots = data.slots || [];
   state.settings = data.settings || {};
   state.audit = data.audit || [];
+  if (currentUser) {
+    const fresh = allPeople().find(p => p.id === currentUser.id);
+    if (fresh) currentUser = fresh;
+  }
 }
 
 function restoreOrgState(session) {
@@ -329,6 +365,7 @@ function logout() {
   selectedCompanyId = null;
   selectedTeamId = null;
   document.body.classList.remove("is-admin");
+  document.body.classList.remove("pc-mode");
   $("appView").classList.add("hidden");
   $("loginView").classList.remove("hidden");
   $("loginPhone").value = "";
@@ -730,59 +767,100 @@ function renderReports() {
   const emp = $("filterEmployee").value;
   if (date) list = list.filter(r => r.workDate === date);
   if (currentUser.role === "admin" && emp) list = list.filter(r => r.memberId === emp);
+  applyReportsMode();
 
   if (currentUser.role === "admin") {
     const reportDate = date || today();
-    const members = emp ? companyMembersOnly().filter(m => m.id === emp) : companyMembersOnly();
+    const pickPrompt = $("reportsPickPrompt");
+    const excelWrap = $("reportsExcelWrap");
+    const excelTable = $("reportsExcelTable");
+    $("reportsList").innerHTML = "";
+    $("reportsList").classList.add("hidden");
+
+    if (!emp) {
+      $("completionList").innerHTML = companyMembersOnly().map(m => {
+        const day = summarizeRows(adminDayRows(reportDate, m));
+        const week = summarizeRows(weekDates(reportDate).flatMap(d => adminDayRows(d, m)));
+        return '<div class="item-card completion-card"><b>' + esc(m.name) + "</b>" +
+          "<small>" + esc(memberTimezone(m)) + "</small>" +
+          "<small>Day " + fmtDate(reportDate) + ": " + day.onTimePct + "% on time · " + day.late + " late · " + day.notDone + " not done · " + day.missed + " missed</small>" +
+          "<small>Week: " + week.onTimePct + "% on time · " + week.late + " late · " + week.notDone + " not done · " + week.missed + " missed</small></div>";
+      }).join("");
+      pickPrompt?.classList.remove("hidden");
+      excelWrap?.classList.add("hidden");
+      $("emptyReports").classList.add("hidden");
+      if ($("auditList")) {
+        $("auditList").innerHTML = (state.audit || []).length
+          ? state.audit.map(a =>
+              '<div class="item-card"><b>' + esc(a.changedBy) + "</b><small>" + esc(a.field) + ": " +
+              esc(a.oldValue || "—") + " → " + esc(a.newValue || "—") + "</small><small>" + esc(fmtStamp(a.changedAt)) + "</small></div>"
+            ).join("")
+          : '<p class="muted">No admin changes yet.</p>';
+      }
+      return;
+    }
+
+    const member = companyMembersOnly().find(m => m.id === emp);
+    const zone = memberTimezone(member);
+    const day = summarizeRows(adminDayRows(reportDate, member));
+    const week = summarizeRows(weekDates(reportDate).flatMap(d => adminDayRows(d, member)));
+    $("completionList").innerHTML =
+      '<div class="item-card completion-card"><b>' + esc(member.name) + "</b>" +
+      "<small>Timezone: " + esc(zone) + "</small>" +
+      "<small>Day " + fmtDate(reportDate) + ": " + day.onTimePct + "% on time · " + day.late + " late · " + day.notDone + " not done · " + day.missed + " missed</small>" +
+      "<small>Week: " + week.onTimePct + "% on time · " + week.late + " late · " + week.notDone + " not done · " + week.missed + " missed</small></div>";
+
     const statusFilter = $("filterStatus")?.value || "";
     const flaggedOnly = !!$("filterFlagged")?.checked;
-    const completion = members.map(m => {
-      const day = summarizeRows(adminDayRows(reportDate, m));
-      const weekRows = weekDates(reportDate).flatMap(d => adminDayRows(d, m));
-      const week = summarizeRows(weekRows);
-      return { member: m, day, week };
-    });
-    $("completionList").innerHTML = completion.map(c =>
-      '<div class="item-card completion-card"><b>' + esc(c.member.name) + "</b>" +
-      "<small>Day " + fmtDate(reportDate) + ": " + c.day.onTimePct + "% on time · " + c.day.late + " late · " + c.day.notDone + " not done · " + c.day.missed + " missed</small>" +
-      "<small>Week: " + c.week.onTimePct + "% on time · " + c.week.late + " late · " + c.week.notDone + " not done · " + c.week.missed + " missed</small></div>"
-    ).join("");
+    const rows = adminFilteredRows()
+      .filter(r => r.memberId === emp && (!date || r.date === date))
+      .filter(r => (!statusFilter || r.status === statusFilter) && (!flaggedOnly || rowIsFlagged(r)));
+    const extras = list.filter(r => (r.isExtra || !r.timeSlot) && r.memberId === emp);
 
-    const shown = adminFilteredRows().filter(r => !date || r.date === date);
-    const groups = members.map(m => {
-      const rows = shown.filter(r => r.memberId === m.id && (!date || r.date === reportDate || !date));
-      return { member: m, rows: rows.filter(r => (!statusFilter || r.status === statusFilter) && (!flaggedOnly || rowIsFlagged(r))) };
-    }).filter(g => g.rows.length);
+    pickPrompt?.classList.add("hidden");
+    excelWrap?.classList.remove("hidden");
+    const header = ["Date", "Employee name", "Phone", "Weekday", "Time slot", "Task title", "Status", "Reason / Notes", "Slot end time", "Submitted at (full date and time)", "Minutes late", "Flag", "Actions"];
+    const body = rows.map(r => {
+      const tone = statusTone(r.status);
+      const actions =
+        (r.reportId ? '<button type="button" class="outline" data-admin-unlock="' + esc(r.reportId) + '">Unlock</button>' : "") +
+        '<button type="button" class="outline" data-admin-edit="' + esc(r.reportId) + '" data-member="' + esc(r.memberId) + '" data-date="' + esc(r.date) + '" data-slot="' + esc(r.slotId) + '" data-status="' + esc(r.status) + '">Edit</button>' +
+        (r.status === "Missed" && r.reportId ? '<button type="button" class="outline" data-admin-excuse="' + esc(r.reportId) + '">Excuse</button>' : "");
+      return "<tr class=\"excel-" + tone + "\">" +
+        "<td>" + esc(r.date) + "</td>" +
+        "<td>" + esc(r.member.name) + "</td>" +
+        "<td>" + esc(r.phone || r.member.phone) + "</td>" +
+        "<td>" + esc(r.weekday) + "</td>" +
+        "<td>" + esc(r.timeSlot) + "</td>" +
+        "<td>" + esc(r.title) + "</td>" +
+        '<td><span class="status-pill ' + tone + '">' + esc(r.status) + "</span>" + (r.unlocked ? " · Unlocked" : "") + "</td>" +
+        "<td>" + esc(r.notes || "") + "</td>" +
+        "<td>" + esc(r.slotEnd || "") + "</td>" +
+        "<td>" + esc(r.submittedAt ? fmtStamp(r.submittedAt, zone) : "") + "</td>" +
+        "<td>" + esc(r.minutesLate === "" || r.minutesLate == null ? "" : String(r.minutesLate)) + "</td>" +
+        "<td>" + esc(r.flag || "") + "</td>" +
+        '<td class="excel-actions">' + actions + "</td></tr>";
+    }).concat(extras.map(r =>
+      "<tr>" +
+      "<td>" + esc(r.workDate) + "</td>" +
+      "<td>" + esc(r.memberName) + "</td>" +
+      "<td>" + esc(member.phone) + "</td>" +
+      "<td>" + esc(r.weekday || weekdayForDate(r.workDate, zone)) + "</td>" +
+      "<td>Extra</td>" +
+      "<td>" + esc(r.title) + "</td>" +
+      "<td>" + esc(r.status || "Done") + "</td>" +
+      "<td>" + esc(r.notes || r.description || "") + "</td>" +
+      "<td></td>" +
+      "<td>" + esc(fmtStamp(r.submittedAt || r.updatedAt || r.createdAt, zone)) + "</td>" +
+      "<td></td><td></td><td></td></tr>"
+    ));
 
-    const cards = groups.map(g =>
-      '<div class="daily-group"><h3>' + esc(g.member.name) + "</h3>" +
-      g.rows.map(r => {
-        const tone = statusTone(r.status);
-        return '<div class="item-card tone-' + tone + '"><b>' + esc(r.title) + "</b>" +
-          '<span class="desc">' + esc(r.timeSlot) + " · ends " + esc(r.slotEnd) + "</span>" +
-          (r.notes ? '<span class="desc">' + esc(r.notes) + "</span>" : "") +
-          '<div class="item-meta"><span>' + esc(r.member.name) + "</span>" +
-          '<span class="status-pill ' + tone + '">' + esc(r.status) + "</span>" +
-          "<span>" + fmtDate(r.date) + "</span>" +
-          (r.submittedAt ? "<span>Clicked " + esc(fmtStamp(r.submittedAt)) + "</span>" : "<span>Not submitted</span>") +
-          (r.minutesLate !== "" && r.minutesLate != null ? "<span>" + esc(String(r.minutesLate)) + " min late</span>" : "") +
-          (r.flag ? "<span>" + esc(r.flag) + "</span>" : "") +
-          (r.unlocked ? "<span>Unlocked</span>" : "") +
-          "</div>" +
-          '<div class="row-actions">' +
-          (r.reportId ? '<button type="button" class="outline" data-admin-unlock="' + esc(r.reportId) + '">Unlock</button>' : "") +
-          '<button type="button" class="outline" data-admin-edit="' + esc(r.reportId) + '" data-member="' + esc(r.memberId) + '" data-date="' + esc(r.date) + '" data-slot="' + esc(r.slotId) + '" data-status="' + esc(r.status) + '">Edit status</button>' +
-          (r.status === "Missed" && r.reportId ? '<button type="button" class="outline" data-admin-excuse="' + esc(r.reportId) + '">Excuse</button>' : "") +
-          "</div></div>";
-      }).join("") + "</div>"
-    );
-
-    const extras = list.filter(r => r.isExtra || !r.timeSlot);
-    extras.forEach(r => {
-      cards.push('<div class="item-card"><b>' + esc(r.title) + '</b><span class="desc">' + esc(r.description) +
-        '</span><div class="item-meta"><span>' + esc(r.memberName) + "</span><span>Extra task</span><span>" +
-        fmtDate(r.workDate) + "</span><span>" + fmtTime(r.createdAt) + "</span></div></div>");
-    });
+    if (excelTable) {
+      excelTable.innerHTML = "<thead><tr>" + header.map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" +
+        (body.length ? body.join("") : '<tr><td colspan="13">No rows for this member and filter.</td></tr>') +
+        "</tbody>";
+    }
+    $("emptyReports").classList.toggle("hidden", rows.length + extras.length > 0);
 
     if ($("auditList")) {
       $("auditList").innerHTML = (state.audit || []).length
@@ -792,14 +870,12 @@ function renderReports() {
           ).join("")
         : '<p class="muted">No admin changes yet.</p>';
     }
-
-    $("reportsList").innerHTML = cards.join("");
-    $("emptyReports").classList.toggle("hidden", cards.length > 0);
-    $("reportsList").classList.toggle("hidden", !cards.length);
     return;
   }
 
   $("completionList").innerHTML = "";
+  $("reportsPickPrompt")?.classList.add("hidden");
+  $("reportsExcelWrap")?.classList.add("hidden");
   list.sort((a, b) => b.workDate.localeCompare(a.workDate) || String(b.createdAt).localeCompare(String(a.createdAt)));
   $("reportsList").innerHTML = list.map(r => {
     const cls = r.status === "Not Done" ? " notdone" : "";
@@ -814,10 +890,8 @@ function renderReports() {
 }
 
 function fillTimezoneSelect() {
-  const zones = ["Asia/Kolkata", "Africa/Banjul", "Africa/Dakar", "UTC", "Europe/London", "America/New_York"];
-  const current = tz();
-  if (!zones.includes(current)) zones.unshift(current);
-  $("timezoneSelect").innerHTML = zones.map(z => '<option value="' + z + '"' + (z === current ? " selected" : "") + ">" + z + "</option>").join("");
+  const current = state.settings.timezone || DEFAULT_TZ;
+  $("timezoneSelect").innerHTML = timezoneOptionsHtml(current);
 }
 
 function employeeSelectHtml(includeAll = true) {
@@ -942,7 +1016,10 @@ function renderOrg() {
     list.innerHTML = rows.map(m =>
       '<div class="item-card member-card"><div class="avatar">' + esc(m.name.slice(0, 1).toUpperCase()) +
       '</div><div class="meta"><b>' + esc(m.name) + "</b><small>" + esc(m.phone) + " · Added " +
-      fmtDate(String(m.addedAt).slice(0, 10)) + '</small></div>' +
+      fmtDate(String(m.addedAt).slice(0, 10)) + '</small>' +
+      '<label class="member-tz-label">Timezone<select class="member-tz" data-member-timezone="' + esc(m.id) + '" aria-label="Timezone for ' + esc(m.name) + '">' +
+      timezoneOptionsHtml(memberTimezone(m)) +
+      "</select></label></div>" +
       '<button type="button" class="danger-btn" data-delete-member="' + esc(m.id) + '" aria-label="Delete member">Delete</button></div>'
     ).join("");
     empty.classList.toggle("hidden", rows.length > 0);
@@ -1005,8 +1082,8 @@ function renderSettings() {
 function refreshEmployeeFilter() {
   const s = $("filterEmployee");
   const old = s.value;
-  s.innerHTML = '<option value="">All members</option>' + companyMembersOnly().map(m =>
-    '<option value="' + esc(m.id) + '">' + esc(m.name) + " (" + esc(memberOrgLabel(m)) + ")</option>"
+  s.innerHTML = '<option value="">Select a member</option>' + companyMembersOnly().map(m =>
+    '<option value="' + esc(m.id) + '">' + esc(m.name) + " · " + esc(memberTimezone(m)) + "</option>"
   ).join("");
   s.value = old;
 }
@@ -1032,6 +1109,7 @@ function exportCSV() {
     : members.flatMap(m => (date ? [date] : [...new Set(state.reports.map(r => r.workDate).concat([today()]))]).flatMap(d => adminDayRows(d, m)));
 
   for (const r of exported) {
+    const zone = memberTimezone(r.member);
     rows.push([
       r.date,
       r.member.name,
@@ -1042,7 +1120,7 @@ function exportCSV() {
       r.status,
       r.notes,
       r.slotEnd,
-      r.submittedAt ? fmtStamp(r.submittedAt) : "",
+      r.submittedAt ? fmtStamp(r.submittedAt, zone) : "",
       r.minutesLate === "" || r.minutesLate == null ? "" : r.minutesLate,
       r.flag || ""
     ]);
@@ -1341,7 +1419,10 @@ $("settingsForm")?.addEventListener("submit", async e => {
 $("orgAddBtn").addEventListener("click", () => {
   if (orgLevel === "companies") openModal("companyModal");
   else if (orgLevel === "teams") openModal("teamModal");
-  else openModal("memberModal");
+  else {
+    if ($("memberTimezone")) $("memberTimezone").innerHTML = timezoneOptionsHtml(DEFAULT_TZ);
+    openModal("memberModal");
+  }
 });
 
 $("orgBackBtn").addEventListener("click", orgGoBack);
@@ -1500,6 +1581,7 @@ $("memberForm").addEventListener("submit", async e => {
     phone,
     role: "member",
     teamId: selectedTeamId,
+    timezone: $("memberTimezone")?.value || DEFAULT_TZ,
     addedAt: new Date().toISOString()
   };
   try {
@@ -1772,6 +1854,25 @@ $("filterDate").addEventListener("change", renderReports);
 $("filterEmployee").addEventListener("change", renderReports);
 $("filterStatus")?.addEventListener("change", renderReports);
 $("filterFlagged")?.addEventListener("change", renderReports);
+$("reportsMobileMode")?.addEventListener("click", () => setReportsMode("mobile"));
+$("reportsPcMode")?.addEventListener("click", () => setReportsMode("pc"));
+
+$("orgList").addEventListener("change", async e => {
+  const select = e.target.closest("[data-member-timezone]");
+  if (!select) return;
+  const memberId = select.dataset.memberTimezone;
+  const timezone = select.value || DEFAULT_TZ;
+  try {
+    await updateMemberTimezone(memberId, timezone);
+    await refreshFromNeon();
+    refreshEmployeeFilter();
+    renderOrg();
+    toast("Timezone saved.");
+  } catch (err) {
+    console.error(err);
+    toast("Could not save timezone.");
+  }
+});
 
 async function boot() {
   document.addEventListener("gesturestart", e => e.preventDefault(), { passive: false });
